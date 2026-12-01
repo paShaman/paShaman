@@ -23,6 +23,8 @@ import {
   recordSummaryHtml,
   recordVersion,
   registerKeyboard,
+  registrationsRichTableHtml,
+  registrationsTableHtml,
   sizeKeyboard,
   successHtml,
   validCompany,
@@ -35,6 +37,7 @@ import {
   editText,
   sendCsv,
   sendHtml,
+  sendRich,
   sendWelcome,
   setBotCommands,
 } from './telegram.js';
@@ -745,17 +748,16 @@ async function cmdList(chatId, userId) {
   }
 
   const lines = [`👥 <b>Заполненные анкеты</b> (${active.length}):`, ''];
-  active.forEach((record, index) => {
-    lines.push(
-      `${index + 1}. ${esc(record.fio)} — ${esc(record.company)} — <b>${esc(record.size)}</b>`,
-    );
-  });
+  lines.push(registrationsRichTableHtml(active));
   if (deleted > 0) {
     lines.push('', `Удалённых анкет: ${deleted} (в выгрузке /export)`);
   }
   lines.push('', 'Удалить одну: /delete &lt;номер&gt;, все: /deleteall');
 
-  await sendHtml(chatId, lines.join('\n'));
+  const html = lines.join('\n');
+  if (!(await sendRich(chatId, html))) {
+    await sendHtml(chatId, `${lines[0]}\n\n${registrationsTableHtml(active)}`);
+  }
 }
 
 async function cmdExport(chatId, userId) {

@@ -45,6 +45,24 @@ export async function sendHtml(chatId, html, keyboard) {
   return allOk;
 }
 
+export async function sendRich(chatId, html, keyboard) {
+  if (html.length <= 32768) {
+    const params = {
+      chat_id: chatId,
+      rich_message: { html: html.replace(/\n/g, '<br>') },
+    };
+    if (keyboard) params.reply_markup = keyboard;
+    try {
+      await api.sendRichMessage(params);
+      return true;
+    } catch (error) {
+      if (!(error instanceof BotApiError)) throw error;
+      console.warn(`sendRichMessage ${chatId}: ${error.code} ${error.description}`);
+    }
+  }
+  return sendHtml(chatId, html, keyboard);
+}
+
 export async function editText(chatId, messageId, text, parseMode, keyboard) {
   if (!messageId) return false;
 

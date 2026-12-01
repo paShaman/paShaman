@@ -26,27 +26,66 @@ export function splitMessage(text, limit = 3996) {
   if (text.length <= limit) return [text];
 
   const chunks = [];
-  let current = '';
+  let block = '';
+  let isTable = false;
+  let header = '';
+  let rowCount = 0;
 
+  const flush = () => {
+    if (block) chunks.push(isTable ? `<pre>\n${block}\n</pre>` : block);
+    block = '';
+    isTable = false;
+    header = '';
+    rowCount = 0;
+  };
+
+  // Строки внутри <pre> нельзя разрывать между частями: Telegram отклонит
+  // сообщение, у которого открыт <pre> и нет закрывающего. Таблицу режем
+  // только по строкам, и каждый кусок получает свои <pre></pre>; повторяем
+  // шапку, чтобы следующий кусок был читаемым.
   for (const line of text.split('\n')) {
-    const candidate = current ? `${current}\n${line}` : line;
-    if (candidate.length <= limit) {
-      current = candidate;
+    if (line === '<pre>') {
+      flush();
+      isTable = true;
       continue;
     }
-    if (current) {
-      chunks.push(current);
-      current = '';
+    if (line === '</pre>') {
+      flush();
+      continue;
     }
+
+    if (isTable) {
+      const prefix = rowCount === 0 ? 0 : `${header}\n`.length;
+      if (block && block.length + line.length + 2 + prefix > limit - 12) {
+        flush();
+        isTable = true;
+        if (header) {
+          block = header;
+          rowCount = 1;
+        }
+      }
+      if (!block) rowCount = 0;
+      block = block ? `${block}\n${line}` : line;
+      if (!header) header = line;
+      rowCount += 1;
+      continue;
+    }
+
+    const candidate = block ? `${block}\n${line}` : line;
+    if (candidate.length <= limit) {
+      block = candidate;
+      continue;
+    }
+    flush();
     let rest = line;
     while (rest.length > limit) {
       chunks.push(rest.slice(0, limit));
       rest = rest.slice(limit);
     }
-    current = rest;
+    block = rest;
   }
 
-  if (current) chunks.push(current);
+  flush();
   return chunks.length > 0 ? chunks : [text];
 }
 
@@ -215,6 +254,76 @@ export function formatBroadcastHtml(text) {
   return `📢 <b>Сообщение от GloPro</b>\n──────────\n\n${esc(
     text,
   )}\n\n──────────\n🐐 <i>Корпоратив NY2027</i>`;
+}
+
+function charWidth(char) {
+  const code = char.codePointAt(0);
+  if (code < 0x1100) return 1;
+  if (
+    code < 0x115f ||
+    (code >= 0x2e80 && code < 0xa4d0) ||
+    code >= 0xac00
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+function displayWidth(value) {
+  return Array.from(String(value ?? '')).reduce((sum, char) => sum + charWidth(char), 0);
+}
+
+function truncCell(value, width) {
+  const chars = Array.from(String(value ?? ''));
+  let result = '';
+  let used = 0;
+  for (const char of chars) {
+    const size = charWidth(char);
+    if (used + size > width) {
+      return `${result}…`;
+    }
+    result += char;
+    used += size;
+  }
+  return result;
+}
+
+export function registrationsTableHtml(records) {
+  const header = '№|ФИО|Компания|Размер';
+  const body = records
+    .map((record, index) =>
+      [
+        String(index + 1),
+        truncCell(record.fio, 30),
+        truncCell(record.company, 18),
+        truncCell(record.size, 6),
+      ]
+        .map(esc)
+        .join('|'),
+    )
+    .join('\n');
+
+  return [`<pre>`, header, body, '</pre>'].join('\n');
+}
+
+// Rich-сообщение (sendRichMessage): настоящая таблица вместо моноширинного <pre>.
+export function registrationsRichTableHtml(records) {
+  const cell = (tag, value) => `<${tag}>${esc(value)}</${tag}>`;
+  const row = (tag, cells) => `<tr>${cells.map((value) => cell(tag, value)).join('')}</tr>`;
+
+  return [
+    '<table bordered>',
+    row('th', ['№', 'ФИО', 'Компания', 'Размер']),
+    ...records.map((record, index) =>
+      row('td', [
+        String(index + 1),
+        truncCell(record.fio, 60),
+        truncCell(record.company, 40),
+        record.size,
+      ]),
+    ),
+    '</table>',
+  ].join('\n');
 }
 
 export function recordVersion(record) {
