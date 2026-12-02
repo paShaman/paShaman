@@ -115,6 +115,26 @@ function isOutOfBudget(item) {
   return low < min || high > max;
 }
 
+function deliveryMethod() {
+  return state.me.delivery?.method ?? state.me.deliveryMethod ?? null;
+}
+
+function confirmationHint() {
+  if (state.me.confirmed) return null;
+  if (!state.me.rulesAccepted) return 'RULES_NOT_ACCEPTED';
+  if (!state.wishlist.length) return 'WISHLIST_EMPTY';
+  const mode = state.campaign.deliveryMode;
+  const method = deliveryMethod();
+  if (mode === 'shipping') return 'DELIVERY_REQUIRED';
+  if (mode === 'hybrid') {
+    if (method !== 'meetup' && method !== 'shipping') return 'DELIVERY_METHOD_REQUIRED';
+    if (method === 'shipping' && !(state.me.delivery?.recipientName && state.me.delivery?.address)) {
+      return 'DELIVERY_REQUIRED';
+    }
+  }
+  return null;
+}
+
 function campaignPayload() {
   const confirmed = state.members.filter((member) => member.status === 'confirmed').length;
   const total = state.members.length;
@@ -147,12 +167,12 @@ function campaignPayload() {
       : null,
     can: {
       acceptRules: !accepted,
-      confirmParticipation: accepted && state.wishlist.length > 0,
+      confirmParticipation: !confirmationHint(),
       editWishlist: true,
       leave: false,
       chat: false,
     },
-    confirmationHint: accepted && state.wishlist.length > 0 ? null : 'WISHLIST_EMPTY',
+    confirmationHint: confirmationHint(),
   };
 }
 

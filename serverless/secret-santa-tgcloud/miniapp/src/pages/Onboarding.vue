@@ -66,7 +66,7 @@ async function join() {
         <h2 class="h2">{{ latest.title }}</h2>
         <p class="lede">
           {{ latest.role === 'organizer' ? 'Вы организатор' : 'Вы участник' }} ·
-          {{ latest.confirmed ? 'участие подтверждено' : 'нужно подтвердить участие' }}
+          {{ latest.confirmed ? 'готовность подтверждена' : 'нужно подтвердить готовность' }}
         </p>
         <button class="btn btn--primary btn--block" type="button" @click="router.push(`/c/${latest.id}`)">
           Продолжить

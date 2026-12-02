@@ -50,10 +50,10 @@ const hint = computed(() => {
   const code = campaign.value?.confirmationHint;
   return (
     {
-      RULES_NOT_ACCEPTED: 'Примите правила, чтобы подтвердить участие.',
-      WISHLIST_EMPTY: 'Добавьте хотя бы одно желание в вишлист.',
+      RULES_NOT_ACCEPTED: 'Примите правила, чтобы участвовать.',
+      WISHLIST_EMPTY: 'Добавьте хотя бы одно желание, чтобы подтвердить готовность.',
       DELIVERY_REQUIRED: 'Заполните адрес доставки и укажите почту или пункт выдачи.',
-      DELIVERY_METHOD_REQUIRED: 'Выберите, как получить подарок: встреча или доставка.',
+      DELIVERY_METHOD_REQUIRED: 'Выберите, как получить подарок, чтобы подтвердить готовность.',
       CAMPAIGN_LOCKED: 'Набор уже закрыт.',
       NOT_MEMBER: 'Вы не участвуете в кампании.',
     }[code] ?? ''
@@ -138,7 +138,7 @@ async function acceptRules() {
 }
 
 async function confirmParticipation() {
-  await act('confirmParticipation', {}, 'Участие подтверждено.');
+  await act('confirmParticipation', {}, 'Готовность подтверждена.');
 }
 
 async function leave() {
@@ -284,19 +284,27 @@ const canOpenChat = computed(() => ['drawn', 'gifting'].includes(campaign.value?
         >
           Принять правила
         </button>
-        <button
-          v-else
-          class="btn btn--primary btn--block"
-          type="button"
-          :disabled="busy || !campaign.can.confirmParticipation"
-          @click="confirmParticipation"
-        >
-          Участвую
-        </button>
         <RouterLink :to="`/c/${campaign.id}/wishlist`" class="btn btn--secondary btn--block">
-          {{ me.wishlistCount ? 'Мой вишлист' : 'Добавить желания' }}
+          {{ me.wishlistCount ? 'Мой вишлист' : 'Добавить желание' }}
           <span v-if="me.wishlistCount" class="pill">{{ me.wishlistCount }}</span>
         </RouterLink>
+        <template v-if="!campaign.can.acceptRules">
+          <button
+            class="btn btn--primary btn--block"
+            type="button"
+            :disabled="busy || !campaign.can.confirmParticipation"
+            @click="confirmParticipation"
+          >
+            Я готов(а)
+          </button>
+          <p class="hint">
+            {{
+              campaign.can.confirmParticipation
+                ? 'Всё заполнено. Подтвердите, что готовы участвовать.'
+                : 'Кнопка станет активной, когда будут выполнены шаги выше.'
+            }}
+          </p>
+        </template>
         <button
           v-if="campaign.can.leave"
           class="btn btn--ghost btn--block"
