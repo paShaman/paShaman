@@ -92,6 +92,27 @@ test('checks the campaign budget when only one bound is set', () => {
   assert.equal(item.priceMax, 3000);
 });
 
+test('accepts a text-only wish with no title and no url', () => {
+  const item = normalizeWishlistInput({ title: '', comment: 'Люблю вкусный кофе' });
+  assert.equal(item.title, 'Люблю вкусный кофе');
+  assert.equal(item.comment, 'Люблю вкусный кофе');
+  assert.equal(item.url, '');
+});
+
+test('derives a long description title within the title limit', () => {
+  const comment = 'а'.repeat(300);
+  const item = normalizeWishlistInput({ comment });
+  assert.equal(item.title.length, 120);
+  assert.equal(item.comment, comment);
+});
+
+test('rejects an item with neither title nor description', () => {
+  assert.throws(
+    () => normalizeWishlistInput({ title: '   ', comment: '  ' }),
+    (error) => error instanceof WishlistError && error.code === 'TITLE_EMPTY',
+  );
+});
+
 test('rejects bad urls, prices and titles', () => {
   assert.throws(() => normalizeWishlistInput({ title: '' }), WishlistError);
   assert.throws(() => normalizeWishlistInput({ title: 'x', url: 'javascript:alert(1)' }), WishlistError);

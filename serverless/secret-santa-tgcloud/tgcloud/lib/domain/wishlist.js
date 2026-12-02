@@ -28,12 +28,18 @@ export function priceOutOfBudget(priceMin, priceMax, budget = null) {
 }
 
 export function normalizeWishlistInput(input = {}, budget = null) {
-  const title = normalizeSpaces(input.title);
-  if (title.length < 1) throw new WishlistError('TITLE_EMPTY');
-  if (title.length > MAX_ITEM_TITLE) throw new WishlistError('TITLE_LONG');
+  const comment = String(input.comment ?? '').trim();
+  if (comment.length > MAX_ITEM_COMMENT) throw new WishlistError('COMMENT_LONG');
 
   const url = normalizeUrl(input.url);
   if (url && !validUrl(url)) throw new WishlistError('URL_INVALID');
+
+  let title = normalizeSpaces(input.title);
+  if (!title) {
+    if (!comment) throw new WishlistError('TITLE_EMPTY');
+    title = normalizeSpaces(comment).slice(0, MAX_ITEM_TITLE);
+  }
+  if (title.length > MAX_ITEM_TITLE) throw new WishlistError('TITLE_LONG');
 
   const priceMin = input.priceMin == null || input.priceMin === '' ? null : Number(input.priceMin);
   const priceMax = input.priceMax == null || input.priceMax === '' ? null : Number(input.priceMax);
@@ -52,9 +58,6 @@ export function normalizeWishlistInput(input = {}, budget = null) {
   if (outOfBudget && input.confirmOutOfBudget !== true) {
     throw new WishlistError('PRICE_OUT_OF_BUDGET', { field: 'price', ...outOfBudget });
   }
-
-  const comment = String(input.comment ?? '').trim();
-  if (comment.length > MAX_ITEM_COMMENT) throw new WishlistError('COMMENT_LONG');
 
   const currency = String(input.currency ?? 'RUB').trim().toUpperCase().slice(0, 3) || 'RUB';
 

@@ -20,7 +20,7 @@ const editorOpen = ref(false);
 const editingId = ref(null);
 const confirmOpen = ref(false);
 const MAX_URL_LENGTH = 2048;
-const form = reactive({ title: '', url: '', price: '', comment: '' });
+const form = reactive({ mode: 'product', title: '', url: '', price: '', comment: '' });
 const fileInput = ref(null);
 const photoTarget = ref(null);
 const photoBusy = ref(false);
@@ -78,15 +78,17 @@ async function load() {
 function openNew() {
   editingId.value = null;
   confirmOpen.value = false;
-  Object.assign(form, { title: '', url: '', price: '', comment: '' });
+  Object.assign(form, { mode: 'product', title: '', url: '', price: '', comment: '' });
   editorOpen.value = true;
 }
 
 function openEdit(item) {
   editingId.value = item.id;
   confirmOpen.value = false;
+  const described = Boolean(item.comment) && !item.url && item.title === item.comment.slice(0, 120);
   Object.assign(form, {
-    title: item.title,
+    mode: described ? 'text' : 'product',
+    title: described ? '' : item.title,
     url: item.url ?? '',
     price: item.priceMin ?? item.priceMax ?? '',
     comment: item.comment ?? '',
@@ -94,12 +96,24 @@ function openEdit(item) {
   editorOpen.value = true;
 }
 
+function setMode(mode) {
+  if (form.mode === mode) return;
+  form.mode = mode;
+  confirmOpen.value = false;
+}
+
 async function save(force = false) {
-  if (!form.title.trim()) {
+  const description = String(form.comment).trim();
+  if (form.mode === 'text') {
+    if (!description) {
+      toast('Опишите желание — например, «люблю вкусный кофе».');
+      return;
+    }
+  } else if (!form.title.trim()) {
     toast('Название не может быть пустым.');
     return;
   }
-  const url = form.url.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  const url = form.mode === 'text' ? '' : form.url.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   if (url && !(/^https?:\/\/\S+$/i.test(url) && url.length <= MAX_URL_LENGTH)) {
     toast(`Ссылка должна начинаться с http:// или https:// и быть короче ${MAX_URL_LENGTH} символов.`);
     return;
@@ -128,7 +142,7 @@ async function save(force = false) {
     await call('saveWishlistItem', {
       campaignId: Number(route.params.id),
       itemId: editingId.value || undefined,
-      title: form.title,
+      title: form.mode === 'text' ? '' : form.title,
       url,
       priceMin: price,
       priceMax: price,
@@ -307,12 +321,13 @@ onMounted(load);
     <div class="row row--between">
       <div>
         <p class="eyebrow">Вишлист</p>
-        <h1 class="display" style="font-size: clamp(24px, 6vw, 30px)">Что хочется получить?</h1>
+          <h1 class="display" style="font-size: clamp(24px, 6vw, 30px)">Что хочется получить?</h1>
       </div>
       <img :src="tree" alt="" width="52" height="52" style="border-radius: 16px" />
     </div>
     <p class="lede">
-      Добавьте несколько подсказок — Санте будет проще. Вишлист видят только ваш Санта и вы.
+      Добавьте несколько подсказок — Санте будет проще. Можно ссылку на товар или просто
+      описание, например «люблю вкусный кофе». Вишлист видят только ваш Санта и вы.
     </p>
 
     <div v-if="loading" class="list">
@@ -342,7 +357,12 @@ onMounted(load);
               <span v-if="item.outOfBudget" class="pill pill--warn">Вне бюджета</span>
             </div>
             <p v-if="formatPrice(item)" class="small muted">{{ formatPrice(item) }}</p>
-            <p v-if="item.comment" class="small muted wish__comment">{{ item.comment }}</p>
+            <p
+              v-if="item.comment && item.comment !== item.title"
+              class="small muted wish__comment"
+            >
+              {{ item.comment }}
+            </p>
             <a
               v-if="item.url"
               :href="item.url"
@@ -437,21 +457,61 @@ onMounted(load);
 
     <AppSheet :open="editorOpen" :title="editingId ? 'Изменить желание' : 'Новое желание'" @close="closeEditor">
       <form class="stack" @submit.prevent="save()">
-        <div class="field">
-          <label for="title">Название *</label>
-          <input id="title" v-model="form.title" class="input" maxlength="120" required />
+        <div class="segmented" role="group" aria-label="Как описать желание">
+          <button
+            class="segmented__btn"
+            :class="{ 'segmented__btn--on': form.mode === 'product' }"
+            type="button"
+            :aria-pressed="form.mode === 'product'"
+            @click="setMode('product')"
+          >
+            <AppIcon name="bag" :size="16" :stroke-width="1.8" />
+            Товар
+          </button>
+          <button
+            class="segmented__btn"
+            :class="{ 'segmented__btn--on': form.mode === 'text' }"
+            type="button"
+            :aria-pressed="form.mode === 'text'"
+            @click="setMode('text')"
+          >
+            <AppIcon name="pencil" :size="16" :stroke-width="1.8" />
+            Описание
+          </button>
         </div>
+        <template v-if="form.mode === 'product'">
+          <div class="field">
+            <label for="title">Название *</label>
+            <input id="title" v-model="form.title" class="input" maxlength="120" required />
+          </div>
+          <div class="field">
+            <label for="url">Ссылка</label>
+            <input
+              id="url"
+              v-model="form.url"
+              class="input"
+              type="text"
+              inputmode="url"
+              :maxlength="MAX_URL_LENGTH"
+              placeholder="https://"
+            />
+          </div>
+        </template>
         <div class="field">
-          <label for="url">Ссылка</label>
-          <input
-            id="url"
-            v-model="form.url"
+          <label for="comment">{{ form.mode === 'text' ? 'Описание *' : 'Комментарий' }}</label>
+          <textarea
+            id="comment"
+            v-model="form.comment"
             class="input"
-            type="text"
-            inputmode="url"
-            :maxlength="MAX_URL_LENGTH"
-            placeholder="https://"
+            maxlength="500"
+            :required="form.mode === 'text'"
+            :placeholder="
+              form.mode === 'text' ? 'Например: люблю вкусный кофе' : 'Цвет, размер, любые подсказки'
+            "
           />
+          <p v-if="form.mode === 'text'" class="hint">
+            Санта сам придумает подарок по описанию. Фото можно добавить потом, в списке.
+          </p>
         </div>
         <div class="field">
           <label for="price">Цена, ₽</label>
@@ -466,10 +526,6 @@ onMounted(load);
           <p v-if="priceOutsideBudget" class="hint warn">
             Цена вне бюджета. При сохранении попросим подтверждение — Санта увидит отметку.
           </p>
-        </div>
-        <div class="field">
-          <label for="comment">Комментарий</label>
-          <textarea id="comment" v-model="form.comment" class="input" maxlength="500" />
         </div>
         <div v-if="confirmOpen" class="confirm">
           <p class="small">{{ outOfBudgetMessage }} Всё равно сохранить?</p>
@@ -499,6 +555,36 @@ onMounted(load);
 </template>
 
 <style scoped>
+.segmented {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--paper-sunken);
+  border: 1px solid var(--line);
+}
+.segmented__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 14px;
+  font-weight: 700;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.segmented__btn--on {
+  background: var(--paper-raised);
+  border-color: var(--line);
+  color: var(--pine-900);
+  box-shadow: 0 6px 16px -14px var(--shadow);
+}
 .wish {
   display: flex;
   gap: 14px;

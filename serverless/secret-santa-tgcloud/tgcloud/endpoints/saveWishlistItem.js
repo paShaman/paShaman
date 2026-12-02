@@ -30,7 +30,7 @@ export default async function (input, ctx) {
   } catch (error) {
     if (error instanceof WishlistError) {
       const messages = {
-        TITLE_EMPTY: 'Укажите название желания.',
+        TITLE_EMPTY: 'Заполните название или описание желания.',
         TITLE_LONG: `Название — не длиннее ${MAX_ITEM_TITLE} символов.`,
         URL_INVALID: `Ссылка должна начинаться с http:// или https:// и быть короче ${MAX_URL_LENGTH} символов.`,
         PRICE_INVALID: 'Цена — целое число от 0 до 1 000 000 ₽.',

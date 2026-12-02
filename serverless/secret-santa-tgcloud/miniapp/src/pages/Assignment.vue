@@ -139,7 +139,7 @@ onMounted(load);
                 <span v-if="item.outOfBudget" class="pill pill--warn">Вне бюджета</span>
               </div>
               <p v-if="formatPrice(item)" class="small muted">{{ formatPrice(item) }}</p>
-              <p v-if="item.comment" class="small muted">{{ item.comment }}</p>
+              <p v-if="item.comment && item.comment !== item.title" class="small muted">{{ item.comment }}</p>
               <a
                 v-if="item.url"
                 :href="item.url"

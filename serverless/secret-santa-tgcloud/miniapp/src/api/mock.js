@@ -55,6 +55,17 @@ const state = {
       hasPhoto: false,
       photoVersion: 0,
     },
+    {
+      id: 3,
+      title: 'Люблю вкусный кофе',
+      url: '',
+      priceMin: 1500,
+      priceMax: 1500,
+      currency: 'RUB',
+      comment: 'Люблю вкусный кофе',
+      hasPhoto: false,
+      photoVersion: 0,
+    },
   ],
   assignment: {
     giver: { name: 'Виктор' },
@@ -87,7 +98,7 @@ const state = {
   ],
 };
 
-let nextWishlistId = 3;
+let nextWishlistId = 4;
 
 function fail(code, message) {
   const error = new Error(message);
@@ -233,6 +244,10 @@ export async function mockCall(name, input = {}) {
   }
   if (name === 'saveWishlistItem') {
     const budget = state.campaign.budget;
+    const comment = input.comment ?? '';
+    let title = String(input.title ?? '').trim();
+    if (!title && String(comment).trim()) title = String(comment).trim().slice(0, 120);
+    if (!title) fail('TITLE_EMPTY', 'Заполните название или описание желания.');
     const priceMin = input.priceMin ?? null;
     const priceMax = input.priceMax ?? null;
     const outside =
@@ -245,23 +260,23 @@ export async function mockCall(name, input = {}) {
       const item = state.wishlist.find((row) => row.id === Number(input.itemId));
       if (!item) fail('NOT_FOUND', 'Желание не найдено.');
       Object.assign(item, {
-        title: input.title,
+        title,
         url: input.url ?? '',
         priceMin,
         priceMax,
         currency: 'RUB',
-        comment: input.comment ?? '',
+        comment,
       });
       return { item: { ...item, outOfBudget: isOutOfBudget(item) } };
     }
     const item = {
       id: nextWishlistId++,
-      title: input.title,
+      title,
       url: input.url ?? '',
       priceMin,
       priceMax,
       currency: 'RUB',
-      comment: input.comment ?? '',
+      comment,
       hasPhoto: false,
       photoVersion: 0,
     };
