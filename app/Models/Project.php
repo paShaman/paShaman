@@ -33,11 +33,19 @@ class Project extends Model {
     {
         $query = self::where('active', '!=', 0);
 
-        // Фильтр по тегам
+        // Фильтр по тегам — точное совпадение тега (теги хранятся через пробел)
         if (!empty($tags)) {
             $query->where(function ($q) use ($tags) {
                 foreach ($tags as $tag) {
-                    $q->where('tags', 'LIKE', '%' . $tag . '%');
+                    $tag = trim($tag);
+                    if ($tag === '') {
+                        continue;
+                    }
+
+                    // Экранируем спецсимволы LIKE, чтобы «_» и «%» в тегах не работали как шаблон
+                    $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $tag);
+
+                    $q->whereRaw("CONCAT(' ', `tags`, ' ') LIKE ?", ['% ' . $escaped . ' %']);
                 }
             });
         }
