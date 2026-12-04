@@ -15,6 +15,11 @@ require_once __DIR__ . '/clients/telegram_client.php';
  *   php public_html/scripts/glopro_tracker_bot.php --listen # long-polling: регистрация/управление командами
  *   php public_html/scripts/glopro_tracker_bot.php --users  # список зарегистрированных пользователей
  *
+ * Доступ выдаётся администратором: бот отвечает только пользователям из
+ * allowlist (glopro_allowed.json) и администратору. Остальным присылается
+ * их Telegram ID, чтобы передать его администратору. Публично доступны
+ * только /start, /help, /chatid, /id.
+ *
  * Команды (в Telegram, в режиме --listen):
  *   /start, /help            — подсказка
  *   /setkey <ссылка>         — зарегистрировать свой issues.atom (с key=...), alias /key
@@ -22,15 +27,19 @@ require_once __DIR__ . '/clients/telegram_client.php';
  *   /issues                  — текущие задачи
  *   /stop, /unsub            — отключить уведомления
  *   /chatid, /id             — показать ID чата
+ *   /allow <id>, /deny <id>  — выдать/отозвать доступ (только администратор)
+ *   /users                   — список доступа (только администратор)
  *
  * Хранение (в public_html/scripts/logs/):
- *   glopro_users.json            — реестр пользователей (chat_id -> atom_url)
+ *   glopro_allowed.json          — allowlist (chat_id -> имя, кем/когда добавлен)
+ *   glopro_users.json            — реестр подписок (chat_id -> atom_url)
  *   glopro_state_<chat_id>.json  — состояние задач каждого пользователя
  *   glopro.offset                — offset long-polling
  *
  * Конфигурация (getenv):
- *   GLOPRO_TG_TOKEN — токен Telegram-бота
- *   GLOPRO_TZ       — часовой пояс (по умолчанию Europe/Moscow)
+ *   GLOPRO_TG_TOKEN    — токен Telegram-бота
+ *   GLOPRO_ADMIN_ID    — Telegram ID администратора (по умолчанию 115462629)
+ *   GLOPRO_TZ          — часовой пояс (по умолчанию Europe/Moscow)
  *
  * cron
  *   powershell -Command "while ($true) { php glopro_tracker_bot.php; Start-Sleep -Seconds 300 }"
@@ -54,6 +63,14 @@ final class GloProTrackerBot
     /** Флаг: логировать сырые апдейты getUpdates (для отладки). */
     private bool $logTgUpdates = false;
 
+    /** Telegram ID администратора (GLOPRO_ADMIN_ID). */
+    private ?string $adminId = null;
+    /** Кеш allowlist (chat_id => данные), сбрасывается при сохранении. */
+    private ?array $allowedCache = null;
+
+    /** Telegram ID администратора по умолчанию. */
+    private const DEFAULT_ADMIN_ID = '115462629';
+
     public function __construct()
     {
         // Токен берём из окружения; если не задан — остаётся null (нужен только в --listen).
@@ -62,7 +79,14 @@ final class GloProTrackerBot
         // Часовой пояс по умолчанию — Europe/Moscow, переопределяется GLOPRO_TZ.
         date_default_timezone_set(trim((string)getenv('GLOPRO_TZ')) ?: 'Europe/Moscow');
 
+        // Администратор: GLOPRO_ADMIN_ID, иначе встроенный ID.
+        $this->adminId = trim((string)getenv('GLOPRO_ADMIN_ID')) ?: self::DEFAULT_ADMIN_ID;
+
         $this->ensureLogsDir();
+
+        // При первом запуске allowlist создаётся из уже зарегистрированных
+        // пользователей, чтобы после обновления никто не потерял доступ.
+        $this->seedAllowedFromUsers();
     }
 
     /**
@@ -104,6 +128,11 @@ final class GloProTrackerBot
 
         // Проверяем задачи и шлём уведомления каждому пользователю отдельно.
         foreach ($users as $chatId => $user) {
+            // Нет доступа (удалён из allowlist) — уведомления не шлём.
+            if (!$this->isAllowed((string)$chatId)) {
+                $this->log("⚠️ Пользователь {$chatId}: нет доступа, пропуск.");
+                continue;
+            }
             $this->processUser($chatId, $user);
         }
 
@@ -304,14 +333,38 @@ final class GloProTrackerBot
         }
         $username = (string)($from['username'] ?? '');
 
+        // Идентификатор для allowlist — Telegram ID автора сообщения.
+        $userId = (string)($fromId ?? '');
+
+        // Публичные команды доступны всем: по ним можно узнать свой ID и попросить доступ.
+        $publicCommands = ['/start', '/help', '/chatid', '/id'];
+
+        // Проверка доступа: админ — всегда, остальные — только из allowlist.
+        if (!in_array($command, $publicCommands, true) && !$this->isAllowed($userId)) {
+            $reply = "🔒 <b>Доступа нет</b>\n\n"
+                . "Ваш Telegram ID: <code>{$userId}</code>\n"
+                . 'Передайте его администратору, чтобы он добавил вас в список доступа.';
+            $ok = $this->sendTelegram($chatId, $reply);
+            $this->log(($ok ? '✅' : '❌') . " Доступ запрещён: from_id={$userId}, chat={$chatId}" . ($ok ? '' : ' (ошибка отправки)'));
+            return;
+        }
+
+        // Разрешённому пользователю обновляем имя/username в allowlist (для /users).
+        if ($userId !== '') {
+            $this->touchAllowed($userId, $name, $username);
+        }
+
         // Диспетчер команд. match не знает команды — вернёт null, и мы просто молчим.
         $reply = match ($command) {
-            '/start', '/help' => $this->cmdHelp(),
+            '/start', '/help' => $this->cmdHelp($userId),
             '/chatid', '/id' => "🆔: {$chatId}",
             '/setkey', '/key' => $this->cmdSetKey((string)$chatId, $name, $username, $arg),
             '/status' => $this->cmdStatus((string)$chatId),
             '/stop', '/unsub' => $this->cmdStop((string)$chatId),
             '/issues' => $this->cmdIssues((string)$chatId),
+            '/allow' => $this->cmdAllow($userId, $arg),
+            '/deny' => $this->cmdDeny($userId, $arg),
+            '/users' => $this->cmdUsers($userId),
             default => null,
         };
 
@@ -329,14 +382,30 @@ final class GloProTrackerBot
         $this->log(($ok ? '✅' : '❌') . " {$command} от from_id=" . var_export($fromId, true) . ", chat={$chatId}{$extra}" . ($ok ? '' : ' (ошибка отправки)'));
     }
 
-    private function cmdHelp(): string
+    private function cmdHelp(string $userId): string
     {
-        return "<b>Привет! Я слежу за задачами в Redmine и присылаю изменения.</b>\n\n"
+        // Неавторизованному объясняем, как получить доступ.
+        if (!$this->isAllowed($userId)) {
+            return "<b>Привет! Я слежу за задачами в Redmine и присылаю изменения.</b>\n\n"
+                . "🔒 Доступ к боту выдаёт администратор.\n"
+                . "Ваш Telegram ID: <code>{$userId}</code> — передайте его администратору.\n\n"
+                . 'Узнать ID ещё раз: <code>/chatid</code>.';
+        }
+
+        $help = "<b>Привет! Я слежу за задачами в Redmine и присылаю изменения.</b>\n\n"
             . "1. Открой нужный фильтр задач в Redmine и скопируй ссылку «Atom» (issues.atom) целиком, с key=...\n"
             . "2. Пришли её командой:\n<code>/setkey &lt;ссылка&gt;</code>\n\n"
             . "Дальше я сам буду проверять задачи и сообщать о новых, смене статуса и обновлениях.\n"
             . "Изменения, которые вносишь ты сам, пропускаются. В ссылку добавляется фильтр: <mark>Последний изменивший -> не соответствует -> мне</mark>.\n\n"
             . "Команды: <code>/status</code> — статус, <code>/issues</code> — текущие задачи, <code>/stop</code> — отключить, <code>/chatid</code> — ID чата.";
+
+        // Администратору дополнительно показываем команды управления доступом.
+        if ($this->isAdmin($userId)) {
+            $help .= "\n\n<b>Администратор:</b> <code>/allow &lt;id&gt;</code> — выдать доступ, "
+                . '<code>/deny &lt;id&gt;</code> — отозвать, <code>/users</code> — список доступа.';
+        }
+
+        return $help;
     }
 
     private function cmdSetKey(string $chatId, string $name, string $username, string $arg): string
@@ -469,16 +538,136 @@ final class GloProTrackerBot
         return $this->buildSummary($issues, parse_url($url, PHP_URL_HOST) ?: 'Redmine');
     }
 
-    private function listUsers(): int
+    /**
+     * /allow <id> — выдаёт пользователю доступ к боту (только администратор).
+     */
+    private function cmdAllow(string $userId, string $arg): string
     {
-        $users = $this->loadUsers();
-        if ($users === []) {
-            $this->out("Пользователи не зарегистрированы.\n");
-            return 0;
+        if (!$this->isAdmin($userId)) {
+            return '⛔ Команда только для администратора.';
         }
 
-        // Таблица: chat_id | имя | хост Redmine.
-        $this->out('Зарегистрировано пользователей: ' . count($users) . "\n");
+        $id = preg_replace('/\D+/', '', $arg) ?? '';
+        if ($id === '') {
+            return "Формат: <code>/allow 123456789</code>\n\nID пользователь узнает командой <code>/chatid</code>.";
+        }
+
+        // Добавляем в allowlist под блокировкой, чтобы не пересечься с /deny.
+        $this->withAllowLock(function () use ($id) {
+            $allowed = $this->loadAllowed();
+            if (!isset($allowed[$id])) {
+                $allowed[$id] = [
+                    'chat_id'  => $id,
+                    'name'     => '',
+                    'username' => '',
+                    'added_at' => date('c'),
+                ];
+                $this->saveAllowed($allowed);
+            }
+        });
+
+        return "✅ Пользователь <code>{$id}</code> добавлен в список доступа."
+            . "\n\nТеперь он может отправить /setkey <ссылка issues.atom>.";
+    }
+
+    /**
+     * /deny <id> — отзывает доступ и отключает подписку (только администратор).
+     */
+    private function cmdDeny(string $userId, string $arg): string
+    {
+        if (!$this->isAdmin($userId)) {
+            return '⛔ Команда только для администратора.';
+        }
+
+        $id = preg_replace('/\D+/', '', $arg) ?? '';
+        if ($id === '') {
+            return "Формат: <code>/deny 123456789</code>";
+        }
+
+        // Убираем из allowlist.
+        $removedFromAllow = false;
+        $this->withAllowLock(function () use ($id, &$removedFromAllow) {
+            $allowed = $this->loadAllowed();
+            if (isset($allowed[$id])) {
+                unset($allowed[$id]);
+                $this->saveAllowed($allowed);
+                $removedFromAllow = true;
+            }
+        });
+
+        // Заодно отключаем подписку, чтобы cron перестал слать уведомления.
+        $removedFromUsers = false;
+        $this->withUserLock(function () use ($id, &$removedFromUsers) {
+            $users = $this->loadUsers();
+            if (isset($users[$id])) {
+                unset($users[$id]);
+                $this->saveUsers($users);
+                $removedFromUsers = true;
+            }
+        });
+
+        $stateFile = $this->stateFile($id);
+        if (is_file($stateFile)) {
+            @unlink($stateFile);
+        }
+
+        if (!$removedFromAllow && !$removedFromUsers) {
+            return "Пользователя <code>{$id}</code> и так нет в списке доступа.";
+        }
+
+        return "🚫 Доступ пользователя <code>{$id}</code> отозван" . ($removedFromUsers ? ', подписка отключена' : '') . '.';
+    }
+
+    /**
+     * /users — список доступа и статус подписки (только администратор).
+     */
+    private function cmdUsers(string $userId): string
+    {
+        if (!$this->isAdmin($userId)) {
+            return '⛔ Команда только для администратора.';
+        }
+
+        $allowed = $this->loadAllowed();
+        $users = $this->loadUsers();
+
+        $lines = ['<b>👥 Доступ к боту</b>', 'Пользователей: <b>' . count($allowed) . '</b>'];
+
+        if ($allowed === []) {
+            $lines[] = '';
+            $lines[] = 'Список пуст. Выдать доступ: <code>/allow &lt;id&gt;</code>';
+            return implode("\n", $lines);
+        }
+
+        $lines[] = '';
+        foreach ($allowed as $id => $entry) {
+            $name = trim((string)($entry['name'] ?? ''));
+            $username = trim((string)($entry['username'] ?? ''));
+            $label = $name !== '' ? $name : ($username !== '' ? '@' . $username : '—');
+            $status = isset($users[$id]) ? '✅ подписан' : '❌ не подписан';
+            $lines[] = '• <code>' . $this->esc((string)$id) . '</code> — ' . $this->esc($label) . ' — ' . $status;
+        }
+
+        $lines[] = '';
+        $lines[] = 'Отозвать доступ: <code>/deny &lt;id&gt;</code>';
+
+        return implode("\n", $lines);
+    }
+
+    private function listUsers(): int
+    {
+        // 1. Allowlist — кому разрешён доступ к боту.
+        $allowed = $this->loadAllowed();
+        $this->out('Доступ разрешён: ' . count($allowed) . "\n");
+        foreach ($allowed as $id => $entry) {
+            $name = (string)($entry['name'] ?? '');
+            $username = (string)($entry['username'] ?? '');
+            $label = $name !== '' ? $name : ($username !== '' ? '@' . $username : '—');
+            $this->out(sprintf("%s | %s\n", $id, $label));
+        }
+
+        // 2. Таблица подписок: chat_id | имя | хост Redmine.
+        $users = $this->loadUsers();
+        $this->out("\nЗарегистрировано подписок: " . count($users) . "\n");
         foreach ($users as $chatId => $user) {
             $host = parse_url((string)($user['atom_url'] ?? ''), PHP_URL_HOST) ?: '—';
             $name = (string)($user['name'] ?? '');
@@ -1269,6 +1458,156 @@ final class GloProTrackerBot
             return $fn();
         } finally {
             // finally гарантирует снятие блокировки даже при исключении внутри $fn.
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Доступ (allowlist)
+    // ---------------------------------------------------------------------
+
+    /** Путь к allowlist — кому разрешено пользоваться ботом. */
+    private function allowedFile(): string
+    {
+        return __DIR__ . '/logs/glopro_allowed.json';
+    }
+
+    /** Является ли пользователь администратором. */
+    private function isAdmin(string $userId): bool
+    {
+        return $userId !== '' && $this->adminId !== null && $userId === $this->adminId;
+    }
+
+    /** Разрешён ли пользователю доступ (админ — всегда, остальные — по allowlist). */
+    private function isAllowed(string $userId): bool
+    {
+        if ($userId === '') {
+            return false;
+        }
+        if ($this->isAdmin($userId)) {
+            return true;
+        }
+        return isset($this->loadAllowed()[$userId]);
+    }
+
+    /**
+     * Загружает allowlist (chat_id => данные пользователя).
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function loadAllowed(): array
+    {
+        // Читаем файл один раз и кешируем до следующего сохранения.
+        if ($this->allowedCache !== null) {
+            return $this->allowedCache;
+        }
+
+        $file = $this->allowedFile();
+        if (!is_file($file)) {
+            return $this->allowedCache = [];
+        }
+
+        $raw = @file_get_contents($file);
+        if ($raw === false) {
+            return $this->allowedCache = [];
+        }
+
+        $data = json_decode($raw, true);
+        return $this->allowedCache = is_array($data) ? $data : [];
+    }
+
+    /**
+     * Сохраняет allowlist на диск и сбрасывает кеш.
+     *
+     * @param array<string, array<string, mixed>> $allowed
+     */
+    private function saveAllowed(array $allowed): void
+    {
+        file_put_contents(
+            $this->allowedFile(),
+            json_encode($allowed, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            LOCK_EX
+        );
+        $this->allowedCache = $allowed;
+    }
+
+    /**
+     * Обновляет имя/username разрешённого пользователя (чтобы /users показывал людей,
+     * а не голые ID). Молча ничего не делает, если пользователя нет в allowlist.
+     */
+    private function touchAllowed(string $userId, string $name, string $username): void
+    {
+        $allowed = $this->loadAllowed();
+        if (!isset($allowed[$userId])) {
+            return;
+        }
+
+        if ((string)($allowed[$userId]['name'] ?? '') === $name
+            && (string)($allowed[$userId]['username'] ?? '') === $username) {
+            return;
+        }
+
+        $allowed[$userId]['name'] = $name;
+        $allowed[$userId]['username'] = $username;
+        $this->saveAllowed($allowed);
+    }
+
+    /**
+     * Миграция при первом запуске: если allowlist ещё нет — создаём его из
+     * администратора и уже зарегистрированных подписчиков, чтобы обновление
+     * не отрезало действующих пользователей.
+     */
+    private function seedAllowedFromUsers(): void
+    {
+        $file = $this->allowedFile();
+        if (is_file($file)) {
+            return;
+        }
+
+        $allowed = [];
+        $adminId = (string)$this->adminId;
+        if ($adminId !== '') {
+            $allowed[$adminId] = [
+                'chat_id'  => $adminId,
+                'name'     => 'Администратор',
+                'username' => '',
+                'added_at' => date('c'),
+            ];
+        }
+
+        foreach ($this->loadUsers() as $chatId => $user) {
+            $id = (string)$chatId;
+            if ($id === '' || isset($allowed[$id])) {
+                continue;
+            }
+            $allowed[$id] = [
+                'chat_id'  => $id,
+                'name'     => (string)($user['name'] ?? ''),
+                'username' => (string)($user['username'] ?? ''),
+                'added_at' => date('c'),
+            ];
+        }
+
+        $this->saveAllowed($allowed);
+    }
+
+    /**
+     * Выполняет $fn под эксклюзивной блокировкой allowlist.
+     *
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function withAllowLock(callable $fn)
+    {
+        $handle = fopen(__DIR__ . '/logs/glopro_allowed.lock', 'c');
+        flock($handle, LOCK_EX);
+        try {
+            // Под блокировкой читаем файл заново: кеш мог устареть.
+            $this->allowedCache = null;
+            return $fn();
+        } finally {
             flock($handle, LOCK_UN);
             fclose($handle);
         }
