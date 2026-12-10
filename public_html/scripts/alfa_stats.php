@@ -329,6 +329,8 @@ $yesterdayData = $fetchOperations($yesterday, $yesterday);
  * Агрегирует операции из ответа API в массив [категория => ['sum' => сумма, 'count' => количество]]
  */
 $aggregateCategories = function ($data) {
+    $skipCategories = ['Выдача наличных', 'Между своими счетами', 'Переводы'];
+
     $categories = [];
     if (!isset($data['operations']) || !is_array($data['operations'])) {
         return $categories;
@@ -339,7 +341,7 @@ $aggregateCategories = function ($data) {
         if ($direction !== 'EXPENSE') {
             continue;
         }
-        if ($categoryName === 'Между своими счетами' || $categoryName === 'Переводы') {
+        if (in_array($categoryName, $skipCategories)) {
             continue;
         }
         $rawValue    = $op['amount']['value'] ?? 0;
