@@ -48,6 +48,11 @@ test('round-trips base64 and detects images', () => {
   assert.deepEqual([...base64ToBytes(encoded)], [...bytes]);
   assert.equal(detectImageMime(bytes), 'image/jpeg');
   assert.equal(detectImageMime(Uint8Array.from([0x89, 0x50, 0x4e, 0x47])), 'image/png');
+  assert.equal(
+    detectImageMime(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])),
+    'image/webp',
+  );
+  assert.equal(detectImageMime(Uint8Array.from([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 1, 2, 3, 4])), null);
   assert.equal(detectImageMime(Uint8Array.from([1, 2, 3, 4])), null);
 });
 

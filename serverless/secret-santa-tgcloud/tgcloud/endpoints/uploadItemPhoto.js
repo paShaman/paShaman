@@ -30,7 +30,7 @@ export default async function (input, ctx) {
   if (!bytes || bytes.length === 0) fail('VALIDATION', 'Не удалось прочитать файл.');
   if (bytes.length > MAX_PHOTO_BYTES) fail('PHOTO_TOO_BIG', 'Фото больше допустимого размера.');
   const mime = detectImageMime(bytes);
-  if (!mime) fail('UNSUPPORTED_TYPE', 'Поддерживаются только JPEG и PNG.');
+  if (!mime) fail('UNSUPPORTED_TYPE', 'Поддерживаются JPEG, PNG и WebP.');
 
   let fileId;
   try {

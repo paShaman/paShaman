@@ -453,7 +453,7 @@ onMounted(load);
       ref="fileInput"
       class="sr-only"
       type="file"
-      accept="image/jpeg,image/png"
+      accept="image/jpeg,image/png,image/webp"
       @change="onFile"
     />
 

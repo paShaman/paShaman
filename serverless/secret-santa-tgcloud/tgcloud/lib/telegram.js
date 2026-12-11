@@ -94,15 +94,25 @@ export async function sendPhotoBytes(chatId, bytes, caption, keyboard) {
 }
 
 export async function uploadPhotoToTelegram(chatId, bytes, mime) {
-  const extension = mime === 'image/png' ? 'png' : 'jpg';
-  const photo = new InputFile(bytes, `wishlist.${extension}`, { type: mime });
-  const message = await api.sendPhoto({
-    chat_id: chatId,
-    photo,
-    disable_notification: true,
-  });
+  const extension =
+    mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+  const file = new InputFile(bytes, `wishlist.${extension}`, { type: mime });
+  const message =
+    mime === 'image/webp'
+      ? await api.sendDocument({
+          chat_id: chatId,
+          document: file,
+          disable_notification: true,
+        })
+      : await api.sendPhoto({
+          chat_id: chatId,
+          photo: file,
+          disable_notification: true,
+        });
   const sizes = Array.isArray(message.photo) ? message.photo : [];
-  const fileId = sizes.length > 0 ? sizes[sizes.length - 1].file_id : null;
+  const fileId =
+    message.document?.file_id ??
+    (sizes.length > 0 ? sizes[sizes.length - 1].file_id : null);
   if (message.message_id) {
     try {
       await api.deleteMessage({ chat_id: chatId, message_id: message.message_id });
