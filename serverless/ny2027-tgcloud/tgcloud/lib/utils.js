@@ -224,8 +224,12 @@ export function adminDeleteAllKeyboard(count) {
   ]);
 }
 
-export function broadcastConfirmKeyboard(total) {
+export function broadcastConfirmKeyboard(total, hasPhoto = false, noWrapper = false) {
   return inline([
+    hasPhoto
+      ? [btn('🗑 Убрать картинку', 'bc:nophoto')]
+      : [btn('🖼 Добавить картинку', 'bc:photo')],
+    [btn(noWrapper ? '🧾 Вернуть обёртку' : '🧾 Убрать обёртку', 'bc:togglewrap')],
     [btn(`✅ Отправить всем (${total})`, 'bc:send'), btn('❌ Отмена', 'bc:cancel')],
   ]);
 }
@@ -250,10 +254,83 @@ export function successHtml(record) {
   )}\n\n📅 <b>24.12.2026, Санкт-Петербург</b>\n⛸ 13:30–16:00 — ICEBURG ARENA, Парашютная ул., 11\n🏒 19:00 — СКА Арена, Шанхайские Драконы — Динамо Мск\n\nЖдём вас! 🐐`;
 }
 
-export function formatBroadcastHtml(text) {
-  return `📢 <b>Сообщение от GloPro</b>\n──────────\n\n${esc(
-    text,
-  )}\n\n──────────\n🐐 <i>Корпоратив NY2027</i>`;
+export function formatBroadcastHtml(html, noWrapper = false) {
+  if (!html) return '';
+  if (noWrapper) return html;
+  return `📢 <b>Сообщение от GloPro</b>\n──────────\n\n${html}\n\n──────────\n🐐 <i>Корпоратив NY2027</i>`;
+}
+
+const ENTITY_WRAP = {
+  bold: ['<b>', '</b>'],
+  italic: ['<i>', '</i>'],
+  underline: ['<u>', '</u>'],
+  strikethrough: ['<s>', '</s>'],
+  spoiler: ['<tg-spoiler>', '</tg-spoiler>'],
+  code: ['<code>', '</code>'],
+  pre: ['<pre>', '</pre>'],
+  blockquote: ['<blockquote>', '</blockquote>'],
+  expandable_blockquote: ['<blockquote expandable>', '</blockquote>'],
+};
+
+// Превращает текст сообщения + message.entities в Telegram-HTML, чтобы
+// сохранить форматирование (жирный, курсив, ссылки и т.д.) в рассылке.
+// Смещения entities считаются в UTF-16 code units — как индексы JS-строк.
+export function entitiesToHtml(text, entities) {
+  const source = String(text ?? '');
+  const items = [];
+
+  for (const entity of Array.isArray(entities) ? entities : []) {
+    const start = Number(entity?.offset);
+    const end = start + Number(entity?.length);
+    if (!Number.isInteger(start) || !Number.isInteger(end)) continue;
+    if (start < 0 || end > source.length || end <= start) continue;
+
+    let open = '';
+    let close = '';
+    const type = String(entity.type ?? '');
+
+    if (type === 'text_link') {
+      const url = String(entity.url ?? '');
+      if (!url) continue;
+      open = `<a href="${esc(url)}">`;
+      close = '</a>';
+    } else if (type === 'pre' && String(entity.language ?? '')) {
+      open = `<pre><code class="language-${esc(entity.language)}">`;
+      close = '</code></pre>';
+    } else {
+      const wrap = ENTITY_WRAP[type];
+      if (!wrap) continue;
+      [open, close] = wrap;
+    }
+
+    items.push({ start, end, open, close });
+  }
+
+  items.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  let html = '';
+  let pos = 0;
+  const stack = [];
+
+  for (const item of items) {
+    while (stack.length && stack[stack.length - 1].end <= item.start) {
+      const closing = stack.pop();
+      html += esc(source.slice(pos, closing.end)) + closing.close;
+      pos = closing.end;
+    }
+    if (item.start < pos) continue;
+    html += esc(source.slice(pos, item.start)) + item.open;
+    stack.push(item);
+    pos = item.start;
+  }
+
+  while (stack.length) {
+    const closing = stack.pop();
+    html += esc(source.slice(pos, closing.end)) + closing.close;
+    pos = closing.end;
+  }
+
+  return html + esc(source.slice(pos));
 }
 
 function charWidth(char) {

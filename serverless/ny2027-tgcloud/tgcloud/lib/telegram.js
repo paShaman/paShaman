@@ -164,7 +164,28 @@ export async function sendCsv(chatId, csv, caption) {
   }
 }
 
-export async function broadcastSend(chatId, html) {
+function broadcastBlocked(error) {
+  if (!(error instanceof BotApiError)) return false;
+  const description = String(error.description ?? '');
+  return (
+    error.code === 403 ||
+    (error.code === 400 &&
+      (/chat not found/i.test(description) || /deactivated/i.test(description)))
+  );
+}
+
+function broadcastStatus(chatId, error) {
+  if (broadcastBlocked(error)) return 'blocked';
+
+  console.warn(
+    `broadcast ${chatId}: ${
+      error instanceof BotApiError ? `${error.code} ${error.description}` : error
+    }`,
+  );
+  return 'error';
+}
+
+async function sendBroadcastText(chatId, html) {
   try {
     await api.sendMessage({
       chat_id: chatId,
@@ -174,20 +195,48 @@ export async function broadcastSend(chatId, html) {
     });
     return 'ok';
   } catch (error) {
-    if (error instanceof BotApiError) {
-      const description = String(error.description ?? '');
-      if (
-        error.code === 403 ||
-        (error.code === 400 &&
-          (/chat not found/i.test(description) || /deactivated/i.test(description)))
-      ) {
-        return 'blocked';
-      }
-      console.warn(`broadcast ${chatId}: ${error.code} ${description}`);
-      return 'error';
-    }
-
-    console.warn(`broadcast ${chatId}: ${error}`);
-    return 'error';
+    return broadcastStatus(chatId, error);
   }
+}
+
+// Рассылка с картинкой — двумя сообщениями: сначала фото (sendPhoto без
+// подписи, край-в-край), затем текст (sendMessage). Так длинный текст не
+// ограничен лимитом подписи к медиа (1024 у обычного аккаунта).
+async function sendBroadcastPhoto(chatId, photoFileId, html) {
+  try {
+    await api.sendPhoto({ chat_id: chatId, photo: photoFileId });
+  } catch (error) {
+    return broadcastStatus(chatId, error);
+  }
+  if (!html) return 'ok';
+  return sendBroadcastText(chatId, html);
+}
+
+export async function broadcastSend(chatId, html, photoFileId) {
+  if (!photoFileId) return sendBroadcastText(chatId, html);
+  return sendBroadcastPhoto(chatId, photoFileId, html);
+}
+
+// Превью для админа — ровно то же, что уйдёт получателям.
+export async function sendBroadcastPreview(chatId, html, photoFileId) {
+  if (!photoFileId) return sendHtml(chatId, html);
+
+  try {
+    await api.sendPhoto({ chat_id: chatId, photo: photoFileId });
+  } catch (error) {
+    console.warn(
+      `broadcast preview photo failed: ${
+        error instanceof BotApiError ? `${error.code} ${error.description}` : error
+      }`,
+    );
+    await sendHtml(
+      chatId,
+      '⚠️ Не удалось отправить картинку. Прикрепите фото заново, иначе рассылка уйдёт без неё.',
+    );
+    if (!html) return false;
+    return sendHtml(chatId, html);
+  }
+
+  if (!html) return true;
+  return sendHtml(chatId, html);
 }

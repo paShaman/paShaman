@@ -265,11 +265,19 @@ export async function setBroadcast(adminId, state) {
       adminId: id,
       step: state.step,
       body: state.body ?? '',
+      photoFileId: state.photoFileId ?? '',
+      noWrapper: Boolean(state.noWrapper),
       updatedAt: state.updatedAt,
     })
     .onConflictDoUpdate({
       target: broadcastDrafts.adminId,
-      set: { step: state.step, body: state.body ?? '', updatedAt: state.updatedAt },
+      set: {
+        step: state.step,
+        body: state.body ?? '',
+        photoFileId: state.photoFileId ?? '',
+        noWrapper: Boolean(state.noWrapper),
+        updatedAt: state.updatedAt,
+      },
     })
     .run();
 }

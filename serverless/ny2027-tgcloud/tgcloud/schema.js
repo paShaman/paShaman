@@ -43,6 +43,12 @@ export const broadcastDrafts = table('broadcast_drafts', {
   adminId: integer('admin_id').primaryKey(),
   step: text('step').notNull(),
   body: text('body').notNull().default(''),
+  photoFileId: text('photo_file_id').notNull().default(''),
+  noWrapper: boolean('no_wrapper').notNull().default(false),
+  splitMedia: boolean('split_media')
+    .notNull()
+    .default(false)
+    .deprecated('Режим «фото отдельно» убран из рассылки'),
   updatedAt: integer('updated_at').notNull(),
 });
 

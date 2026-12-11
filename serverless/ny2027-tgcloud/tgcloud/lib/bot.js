@@ -16,6 +16,7 @@ import {
   confirmKeyboard,
   deleteConfirmKeyboard,
   editKeyboard,
+  entitiesToHtml,
   esc,
   formatBroadcastHtml,
   inline,
@@ -29,12 +30,14 @@ import {
   successHtml,
   validCompany,
   validFio,
+  visibleLen,
   welcomeKeyboard,
 } from './utils.js';
 import {
   answerCallback,
   broadcastSend,
   editText,
+  sendBroadcastPreview,
   sendCsv,
   sendHtml,
   sendRich,
@@ -140,6 +143,15 @@ export async function handleMessage(message) {
     return;
   }
 
+  // Админ присылает картинку для рассылки — сохраняем file_id в черновик
+  if (message.photo && isAdmin(userId)) {
+    const draft = await getBroadcast(userId);
+    if (draft) {
+      await saveBroadcastPhoto(chatId, userId, message, draft);
+      return;
+    }
+  }
+
   if (!text) {
     const session = await getSession(userId);
     const draft = isAdmin(userId) ? await getBroadcast(userId) : null;
@@ -208,7 +220,7 @@ export async function handleMessage(message) {
   if (isAdmin(userId)) {
     const draft = await getBroadcast(userId);
     if (draft && !text.startsWith('/')) {
-      await saveBroadcastText(chatId, userId, text);
+      await saveBroadcastText(chatId, userId, message);
       return;
     }
   }
@@ -302,6 +314,15 @@ export async function handleCallback(callbackQuery) {
     switch (parts[1] ?? '') {
       case 'start':
         await startBroadcast(chatId, userId);
+        return;
+      case 'photo':
+        await attachBroadcastPhoto(chatId, userId, messageId);
+        return;
+      case 'nophoto':
+        await detachBroadcastPhoto(chatId, userId, messageId);
+        return;
+      case 'togglewrap':
+        await toggleBroadcastWrapper(chatId, userId, messageId);
         return;
       case 'send':
         await sendBroadcast(chatId, userId, messageId);
@@ -963,46 +984,182 @@ async function startBroadcast(chatId, userId) {
   }
 
   await clearSession(userId);
-  await setBroadcast(userId, { step: 'text', body: '', updatedAt: nowSec() });
+  await setBroadcast(userId, {
+    step: 'text',
+    body: '',
+    photoFileId: '',
+    noWrapper: false,
+    updatedAt: nowSec(),
+  });
 
   await sendHtml(
     chatId,
     '✉️ <b>Рассылка</b>\n\n' +
-      'Отправьте текст сообщения — я покажу превью и спрошу подтверждение.\n\n' +
-      `Максимум ${BROADCAST_TEXT_MAX} символов. Эмодзи и ссылки поддерживаются. Отмена: /cancel.`,
+      'Отправьте текст сообщения или фото (можно с подписью) — я покажу превью и спрошу подтверждение.\n\n' +
+      `Максимум ${BROADCAST_TEXT_MAX} символов. Картинка уходит отдельным сообщением, текст — следом. Отмена: /cancel.`,
   );
 }
 
-async function saveBroadcastText(chatId, userId, text) {
-  if (!isAdmin(userId)) return;
-
-  const body = String(text).trim();
-  if (!body) {
-    await sendHtml(chatId, 'Текст пустой. Отправьте сообщение текстом.');
-    return;
+function broadcastBodyProblem(body, photoFileId) {
+  const length = visibleLen(body);
+  if (!length && !photoFileId) return 'Текст пустой. Отправьте сообщение текстом или фото.';
+  if (length > BROADCAST_TEXT_MAX) {
+    return `Слишком длинное сообщение: ${length} символов. Максимум ${BROADCAST_TEXT_MAX} — сократите текст.`;
   }
-  if (body.length > BROADCAST_TEXT_MAX) {
-    await sendHtml(
-      chatId,
-      `Слишком длинное сообщение: ${body.length} символов. Максимум ${BROADCAST_TEXT_MAX} — сократите текст.`,
-    );
-    return;
-  }
+  return '';
+}
 
-  await setBroadcast(userId, { step: 'confirm', body, updatedAt: nowSec() });
+async function showBroadcastPreview(chatId, userId, body, photoFileId, noWrapper) {
+  await setBroadcast(userId, {
+    step: 'confirm',
+    body,
+    photoFileId,
+    noWrapper: Boolean(noWrapper),
+    updatedAt: nowSec(),
+  });
 
   const total = (await broadcastRecipients(userId)).length;
   const warning =
     total > MAX_BROADCAST
       ? `\n\n⚠️ Лимит Serverless-версии: ${MAX_BROADCAST} получателей. Рассылка не запустится — поднимите MAX_BROADCAST.`
       : '';
+  const picture = photoFileId ? '\n🖼 С картинкой.' : '';
 
   await sendHtml(
     chatId,
-    `✉️ <b>Проверьте сообщение</b>\n\nПолучателей: <b>${total}</b>. Ниже — то, что увидят пользователи:${warning}`,
+    `✉️ <b>Проверьте сообщение</b>\n\nПолучателей: <b>${total}</b>. Ниже — то, что увидят пользователи:${picture}${warning}`,
   );
-  await sendHtml(chatId, formatBroadcastHtml(body));
-  await sendHtml(chatId, 'Отправить всем?', broadcastConfirmKeyboard(total));
+  await sendBroadcastPreview(chatId, formatBroadcastHtml(body, noWrapper), photoFileId);
+  await sendHtml(
+    chatId,
+    'Отправить всем?',
+    broadcastConfirmKeyboard(total, Boolean(photoFileId), Boolean(noWrapper)),
+  );
+}
+
+async function saveBroadcastText(chatId, userId, message) {
+  if (!isAdmin(userId)) return;
+
+  const draft = await getBroadcast(userId);
+  const photoFileId = draft ? String(draft.photoFileId ?? '') : '';
+  const noWrapper = draft ? Boolean(draft.noWrapper) : false;
+  const body = entitiesToHtml(message.text, message.entities);
+
+  const problem = broadcastBodyProblem(body, photoFileId);
+  if (problem) {
+    await sendHtml(chatId, problem);
+    return;
+  }
+
+  await showBroadcastPreview(chatId, userId, body, photoFileId, noWrapper);
+}
+
+async function saveBroadcastPhoto(chatId, userId, message, draft) {
+  if (!isAdmin(userId)) return;
+
+  const sizes = Array.isArray(message.photo) ? message.photo : [];
+  const fileId = String(sizes[sizes.length - 1]?.file_id ?? '');
+  if (!fileId) {
+    await sendHtml(chatId, 'Не удалось прочитать картинку. Отправьте фото ещё раз.');
+    return;
+  }
+
+  const hasCaption = Boolean(String(message.caption ?? '').trim());
+  const body = hasCaption
+    ? entitiesToHtml(message.caption, message.caption_entities)
+    : String(draft.body ?? '').trim();
+
+  const problem = broadcastBodyProblem(body, fileId);
+  if (problem) {
+    await sendHtml(chatId, problem);
+    return;
+  }
+
+  await showBroadcastPreview(chatId, userId, body, fileId, Boolean(draft.noWrapper));
+}
+
+async function attachBroadcastPhoto(chatId, userId, messageId) {
+  const draft = await getBroadcast(userId);
+  if (!draft) {
+    const message = 'Черновик рассылки не найден. Начните заново: /broadcast';
+    const edited = await editText(chatId, messageId, message);
+    if (!edited) await sendHtml(chatId, message);
+    return;
+  }
+
+  await setBroadcast(userId, {
+    step: 'photo',
+    body: String(draft.body ?? ''),
+    photoFileId: String(draft.photoFileId ?? ''),
+    noWrapper: Boolean(draft.noWrapper),
+    updatedAt: nowSec(),
+  });
+
+  const prompt = '🖼 Отправьте картинку для рассылки (фото, можно с подписью). Отмена: /cancel.';
+  const edited = await editText(chatId, messageId, prompt);
+  if (!edited) await sendHtml(chatId, prompt);
+}
+
+async function detachBroadcastPhoto(chatId, userId, messageId) {
+  const draft = await getBroadcast(userId);
+  if (!draft) {
+    await sendHtml(chatId, 'Черновик рассылки не найден. Начните заново: /broadcast');
+    return;
+  }
+
+  const body = String(draft.body ?? '').trim();
+  const noWrapper = Boolean(draft.noWrapper);
+  const note = body
+    ? 'Картинка убрана. Обновлённое превью ниже.'
+    : 'Картинка убрана — отправьте текст сообщения.';
+  const edited = await editText(chatId, messageId, note);
+  if (!edited) await sendHtml(chatId, note);
+
+  if (!body) {
+    await setBroadcast(userId, {
+      step: 'text',
+      body: '',
+      photoFileId: '',
+      noWrapper,
+      updatedAt: nowSec(),
+    });
+    return;
+  }
+
+  await showBroadcastPreview(chatId, userId, body, '', noWrapper);
+}
+
+async function toggleBroadcastWrapper(chatId, userId, messageId) {
+  const draft = await getBroadcast(userId);
+  if (!draft) {
+    const message = 'Черновик рассылки не найден. Начните заново: /broadcast';
+    const edited = await editText(chatId, messageId, message);
+    if (!edited) await sendHtml(chatId, message);
+    return;
+  }
+
+  const noWrapper = !Boolean(draft.noWrapper);
+  const body = String(draft.body ?? '').trim();
+  const photoFileId = String(draft.photoFileId ?? '');
+  const note = noWrapper
+    ? 'Обёртка убрана. Обновлённое превью ниже.'
+    : 'Обёртка включена. Обновлённое превью ниже.';
+  const edited = await editText(chatId, messageId, note);
+  if (!edited) await sendHtml(chatId, note);
+
+  if (!body && !photoFileId) {
+    await setBroadcast(userId, {
+      step: 'text',
+      body: '',
+      photoFileId: '',
+      noWrapper,
+      updatedAt: nowSec(),
+    });
+    await sendHtml(chatId, 'Теперь отправьте текст сообщения или фото.');
+    return;
+  }
+
+  await showBroadcastPreview(chatId, userId, body, photoFileId, noWrapper);
 }
 
 async function sendBroadcast(chatId, userId, messageId) {
@@ -1013,8 +1170,10 @@ async function sendBroadcast(chatId, userId, messageId) {
 
   const state = await getBroadcast(userId);
   const text = state ? String(state.body ?? '').trim() : '';
+  const photoFileId = state ? String(state.photoFileId ?? '') : '';
+  const noWrapper = state ? Boolean(state.noWrapper) : false;
 
-  if (!text) {
+  if (!text && !photoFileId) {
     await clearBroadcast(userId);
     const message = 'Черновик рассылки не найден. Начните заново: /broadcast';
     const edited = await editText(chatId, messageId, message);
@@ -1047,14 +1206,14 @@ async function sendBroadcast(chatId, userId, messageId) {
   const startedEdited = await editText(chatId, messageId, started, 'HTML');
   if (!startedEdited) await sendHtml(chatId, started);
 
-  const formatted = formatBroadcastHtml(text);
+  const formatted = formatBroadcastHtml(text, noWrapper);
   let sent = 0;
   let blocked = 0;
   let failed = 0;
   const delivery = {};
 
   for (const recipient of recipients) {
-    const status = await broadcastSend(recipient.chatId, formatted);
+    const status = await broadcastSend(recipient.chatId, formatted, photoFileId);
     if (status === 'ok') {
       sent++;
       delivery[recipient.chatId] = false;
