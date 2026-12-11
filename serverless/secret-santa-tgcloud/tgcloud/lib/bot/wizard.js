@@ -46,8 +46,8 @@ function cancelRow() {
 
 function revealKeyboard() {
   return inline([
-    [btn('Да, раскрыть Санту', 'ss:wr:yes')],
     [btn('Нет, оставить анонимность', 'ss:wr:no')],
+    [btn('Да, раскрыть Санту', 'ss:wr:yes')],
     [btn('Отмена', 'ss:wc')],
   ]);
 }
@@ -247,7 +247,7 @@ async function sendPreview(chatId, userId, draft) {
     `📅 Набор до: ${formatDateRu(draft.registrationEndsAt)}`,
     `🎁 Вручение: ${formatDateRu(draft.giftDate)}`,
     `🚚 Формат: ${DELIVERY[draft.deliveryMode] ?? DELIVERY.hybrid}`,
-    `🎭 После финала: ${draft.revealSanta === false ? 'Санта остаётся анонимным' : 'Санта раскрывается'}`,
+    `🎭 После финала: ${draft.revealSanta === true ? 'Санта раскрывается' : 'Санта остаётся анонимным'}`,
     draft.logoFileId ? '🖼 Логотип: добавлен' : '',
     '',
     'После публикации появится код приглашения. Участники смогут вступить по нему.',
@@ -280,7 +280,7 @@ export async function handleWizardCallback(chatId, userId, action, value, messag
     await setWizardStep(userId, 'wizard:reveal', { deliveryMode: mode });
     await sendHtml(
       chatId,
-      `Формат: <b>${DELIVERY[mode]}</b>\n\nШаг 8 из 10. Раскрывать имя Санты после завершения кампании?`,
+      `Формат: <b>${DELIVERY[mode]}</b>\n\nШаг 8 из 10. Раскрывать имя Санты после завершения кампании? По умолчанию Санта остаётся анонимным.`,
       revealKeyboard(),
     );
     return true;
@@ -343,7 +343,7 @@ export async function handleWizardCallback(chatId, userId, action, value, messag
         currency: 'RUB',
         deliveryMode: draft.deliveryMode ?? 'hybrid',
         logoFileId: draft.logoFileId ?? '',
-        revealSanta: draft.revealSanta !== false,
+        revealSanta: draft.revealSanta === true,
         organizerId: Number(userId),
       });
       await clear(userId);

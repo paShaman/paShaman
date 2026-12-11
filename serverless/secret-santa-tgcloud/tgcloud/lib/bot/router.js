@@ -13,6 +13,7 @@ import {
   handleLock,
   handleStartGifting,
   handleStats,
+  handleToggleReveal,
   openCampaign,
   openMyCampaigns,
   openRules,
@@ -317,6 +318,10 @@ export async function handleCallback(query, ctx) {
     }
     if (action === 'st') {
       await handleStats(chatId, userId, campaignId, messageId);
+      return;
+    }
+    if (action === 'rt') {
+      await handleToggleReveal(chatId, userId, campaignId, messageId);
       return;
     }
     if (action === 'cm') {

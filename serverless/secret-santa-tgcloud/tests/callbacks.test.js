@@ -72,3 +72,35 @@ test('campaign callbacks encode ids in base36', () => {
   assert.ok(allButtons(keyboard).some((button) => button.callback_data === 'ss:dl:9ix'));
 });
 
+test('organizer sees the santas reveal toggle with its current state', () => {
+  const keyboardFor = (revealSanta) =>
+    campaignKeyboard({
+      campaign: { id: 12345, status: 'recruiting', title: 'T', version: 1, revealSanta },
+      isOrganizer: true,
+      appUrl: '',
+    });
+  const hidden = allButtons(keyboardFor(false)).find(
+    (button) => button.callback_data === 'ss:rt:9ix',
+  );
+  const shown = allButtons(keyboardFor(true)).find(
+    (button) => button.callback_data === 'ss:rt:9ix',
+  );
+  assert.equal(hidden?.text, '🎭 Раскрытие Санты: выкл');
+  assert.equal(shown?.text, '🎭 Раскрытие Санты: вкл');
+});
+
+test('santas reveal toggle is hidden from participants and finished campaigns', () => {
+  const asParticipant = campaignKeyboard({
+    campaign: { id: 12345, status: 'recruiting', title: 'T', version: 1, revealSanta: false },
+    isOrganizer: false,
+    appUrl: '',
+  });
+  const completed = campaignKeyboard({
+    campaign: { id: 12345, status: 'completed', title: 'T', version: 1, revealSanta: false },
+    isOrganizer: true,
+    appUrl: '',
+  });
+  assert.ok(!allButtons(asParticipant).some((button) => button.callback_data?.startsWith('ss:rt:')));
+  assert.ok(!allButtons(completed).some((button) => button.callback_data?.startsWith('ss:rt:')));
+});
+

@@ -13,7 +13,7 @@ export async function clear(userId) {
 }
 
 export async function startWizard(userId) {
-  await setStep(userId, 'wizard:title', { draft: { deliveryMode: 'hybrid', revealSanta: true } });
+  await setStep(userId, 'wizard:title', { draft: { deliveryMode: 'hybrid', revealSanta: false } });
 }
 
 export async function patchWizard(userId, patch) {

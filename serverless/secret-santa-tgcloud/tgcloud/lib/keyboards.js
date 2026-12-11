@@ -57,6 +57,12 @@ export function campaignKeyboard({ campaign, isOrganizer, appUrl }) {
   if (['recruiting', 'locked', 'drawn', 'gifting'].includes(campaign.status)) {
     rows.push([btn('Рассылка', `ss:bl:${id}`), btn('Статистика', `ss:st:${id}`)]);
     rows.push([btn('Логотип', `ss:lg:${id}`)]);
+    rows.push([
+      btn(
+        `🎭 Раскрытие Санты: ${campaign.revealSanta ? 'вкл' : 'выкл'}`,
+        `ss:rt:${id}`,
+      ),
+    ]);
     rows.push([btn('Завершить', `ss:cm:${id}`), btn('Отменить', `ss:cn:${id}`)]);
   } else {
     rows.push([btn('Статистика', `ss:st:${id}`)]);

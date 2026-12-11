@@ -145,7 +145,7 @@ export async function createCampaign({
   currency,
   deliveryMode,
   logoFileId = '',
-  revealSanta,
+  revealSanta = false,
   organizerId,
   registrationEndsAt,
   giftDate,

@@ -226,6 +226,30 @@ export async function handleStartGifting(chatId, userId, campaignId, messageId =
   await openCampaign(chatId, userId, campaignId, messageId, 'Вручение началось. Участникам отправлено напоминание.');
 }
 
+export async function handleToggleReveal(chatId, userId, campaignId, messageId = null) {
+  const loaded = await loadOrganizerCampaign(userId, campaignId);
+  if (loaded.error) {
+    await sendHtml(chatId, loaded.error);
+    return;
+  }
+  if (!['recruiting', 'locked', 'drawn', 'gifting'].includes(loaded.campaign.status)) {
+    await openCampaign(chatId, userId, campaignId, messageId, 'Кампания уже завершена.');
+    return;
+  }
+  const revealSanta = !loaded.campaign.revealSanta;
+  await updateCampaign(campaignId, { revealSanta });
+  await logAudit(campaignId, userId, 'campaign.reveal', { revealSanta });
+  await openCampaign(
+    chatId,
+    userId,
+    campaignId,
+    messageId,
+    revealSanta
+      ? 'После финала участники увидят, кто был их Сантой.'
+      : 'Санта останется анонимным даже после финала.',
+  );
+}
+
 export async function handleStats(chatId, userId, campaignId, messageId = null) {
   const loaded = await loadCampaignFor(userId, campaignId);
   if (loaded.error) {
@@ -257,10 +281,13 @@ export async function handleCompleteConfirm(chatId, userId, campaignId, messageI
     await sendHtml(chatId, 'Завершить можно только кампанию с собранными парами.');
     return;
   }
+  const revealNote = loaded.campaign.revealSanta
+    ? 'Санты раскроются участникам.'
+    : 'Санты останутся анонимными.';
   await render(
     chatId,
     messageId,
-    'Завершить кампанию?\n\nАдреса доставки и отметки «куплено» будут удалены, а Санты раскроются участникам. Это действие нельзя отменить.',
+    `Завершить кампанию?\n\nАдреса доставки и отметки «куплено» будут удалены. ${revealNote} Это действие нельзя отменить.`,
     confirmKeyboard(campaignId, 'm', loaded.campaign.version),
   );
 }
@@ -324,7 +351,7 @@ export async function handleFinal(chatId, userId, campaignId, kind, token) {
       'Всем спасибо за участие! Увидимся снова!',
       campaign.revealSanta
         ? 'Санты раскрыты, личные данные удалены.'
-        : 'Личные данные удалены.',
+        : 'Санты остались анонимными, личные данные удалены.',
     ].join('\n');
     for (const member of allMembers) {
       if (['removed', 'declined'].includes(member.status)) continue;

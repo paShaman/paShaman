@@ -15,7 +15,7 @@ const state = {
     deliveryMode: 'hybrid',
     hasLogo: false,
     logoVersion: 0,
-    revealSanta: true,
+    revealSanta: false,
     registrationEndsAt: new Date(Date.now() + 12 * 86400000).toISOString(),
     giftDate: new Date(Date.now() + 30 * 86400000).toISOString(),
   },
@@ -194,7 +194,7 @@ function assignmentPayload() {
       id: state.campaign.id,
       title: state.campaign.title,
       status: state.campaign.status,
-      revealSanta: true,
+      revealSanta: false,
     },
     receiver: { name: state.assignment.receiver.name },
     wishlist: state.wishlist.map((item) => ({ ...item, claimed: false, outOfBudget: isOutOfBudget(item) })),
@@ -351,7 +351,7 @@ export async function mockCall(name, input = {}) {
   }
   if (name === 'getAssignment') return assignmentPayload();
   if (name === 'getGiftStatus') {
-    const reveal = state.campaign.status === 'completed';
+    const reveal = state.campaign.status === 'completed' && state.campaign.revealSanta;
     const side = (role, partnerName) => ({
       role,
       giftStatus: state.assignment.giftStatus,
@@ -371,7 +371,7 @@ export async function mockCall(name, input = {}) {
         id: state.campaign.id,
         title: state.campaign.title,
         status: state.campaign.status,
-        revealSanta: true,
+        revealSanta: false,
       },
       partnerName: santa.partnerName,
       revealAvailable: reveal,

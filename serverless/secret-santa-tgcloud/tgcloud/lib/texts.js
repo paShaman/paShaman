@@ -54,7 +54,7 @@ export function helpText(isAdmin) {
 /privacy — что храним и как удалить
 /cancel — отменить текущий шаг
 
-Организатор управляет кампанией кнопками под карточкой: участники, исключения, жеребьёвка, рассылка, завершение.
+Организатор управляет кампанией кнопками под карточкой: участники, исключения, жеребьёвка, рассылка, раскрытие Санты, завершение.
 
 Мини-приложение открывается кнопкой «Открыть приложение». Если кнопки нет, значит, организатор ещё не настроил адрес — используйте код кампании в приложении${isAdmin ? '\n\nАдмин: /admin, /stats, /setcommands, /ban &lt;id&gt;, /unban &lt;id&gt;' : ''}`;
 }
@@ -114,6 +114,11 @@ export function campaignCard(campaign, { progress, stats, isOrganizer, isConfirm
     `🎁 Вручение: ${formatDateRu(campaign.giftDate)}`,
     `🚚 Формат: ${DELIVERY_LABELS[campaign.deliveryMode] ?? campaign.deliveryMode}`,
   ];
+  if (isOrganizer) {
+    lines.push(
+      `🎭 После финала: ${campaign.revealSanta ? 'Санта раскрывается' : 'Санта остаётся анонимным'}`,
+    );
+  }
   if (campaign.description) lines.push('', esc(campaign.description));
   if (progress) {
     lines.push(
