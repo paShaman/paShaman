@@ -9,6 +9,7 @@ import { openLink } from '../telegram/webapp.js';
 import AppSheet from '../components/ui/AppSheet.vue';
 import AppIcon from '../components/ui/AppIcon.vue';
 import { pluralRu } from '../utils/plural.js';
+import { isDescribedItem, isTextOnlyItem, itemText, itemTitle } from '../utils/wishlist.js';
 
 const route = useRoute();
 const { campaign, loading: campaignLoading } = useCampaign(route.params.id);
@@ -85,7 +86,7 @@ function openNew() {
 function openEdit(item) {
   editingId.value = item.id;
   confirmOpen.value = false;
-  const described = Boolean(item.comment) && !item.url && item.title === item.comment.slice(0, 120);
+  const described = !item.url && isDescribedItem(item);
   Object.assign(form, {
     mode: described ? 'text' : 'product',
     title: described ? '' : item.title,
@@ -352,16 +353,17 @@ onMounted(load);
             <AppIcon v-else name="image" :size="22" :stroke-width="1.6" />
           </div>
           <div class="wish__body">
-            <div class="wish__head">
-              <h2 class="wish__title">{{ item.title }}</h2>
+            <div v-if="itemTitle(item) || item.outOfBudget" class="wish__head">
+              <h2 v-if="itemTitle(item)" class="wish__title">{{ itemTitle(item) }}</h2>
               <span v-if="item.outOfBudget" class="pill pill--warn">Вне бюджета</span>
             </div>
             <p v-if="formatPrice(item)" class="small muted">{{ formatPrice(item) }}</p>
             <p
-              v-if="item.comment && item.comment !== item.title"
+              v-if="itemText(item)"
               class="small muted wish__comment"
+              :class="{ 'wish__comment--full': isTextOnlyItem(item) }"
             >
-              {{ item.comment }}
+              {{ itemText(item) }}
             </p>
             <a
               v-if="item.url"
@@ -631,12 +633,20 @@ onMounted(load);
   font-family: var(--font-display);
   font-size: 17px;
   line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 .wish__comment {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.wish__comment--full {
+  display: block;
+  font-size: 15px;
+  color: var(--ink);
 }
 .wish__actions {
   flex-wrap: wrap;

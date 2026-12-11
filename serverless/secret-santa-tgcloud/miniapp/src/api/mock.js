@@ -66,6 +66,18 @@ const state = {
       hasPhoto: false,
       photoVersion: 0,
     },
+    {
+      id: 4,
+      title: 'Всё ооочень сложно с подарками всегда)) Но было бы здорово иногда отвлечься от компьютера и потаскать грузы по рабочему',
+      url: '',
+      priceMin: null,
+      priceMax: null,
+      currency: 'RUB',
+      comment:
+        'Всё ооочень сложно с подарками всегда)) Но было бы здорово иногда отвлечься от компьютера и потаскать грузы по рабочему столу) Например https://market.yandex.ru/card/radioupravlyayemodel-pogruzchika-164-metallicheskaya-igrushka-dlya-malchikov-yest-buksirovochnyye-doski/252494705949237248 Или чем-то похожим. Покрасим в синий цвет и бочки с топливом перевозить))',
+      hasPhoto: false,
+      photoVersion: 0,
+    },
   ],
   assignment: {
     giver: { name: 'Виктор' },
@@ -98,7 +110,7 @@ const state = {
   ],
 };
 
-let nextWishlistId = 4;
+let nextWishlistId = 5;
 
 function fail(code, message) {
   const error = new Error(message);

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { call } from '../api/client.js';
 import { toast } from '../composables/useSession.js';
@@ -7,6 +7,7 @@ import { haptic, openLink } from '../telegram/webapp.js';
 import AppIcon from '../components/ui/AppIcon.vue';
 import ChatButton from '../components/ui/ChatButton.vue';
 import { useUnread } from '../composables/useUnread.js';
+import { isTextOnlyItem, itemText, itemTitle } from '../utils/wishlist.js';
 
 const route = useRoute();
 const campaignId = Number(route.params.id);
@@ -17,9 +18,38 @@ const error = ref('');
 const revealed = ref(false);
 const photos = reactive({});
 const busyItem = ref(null);
+const expanded = ref(new Set());
+const expandable = ref(new Set());
 const hasOutOfBudget = computed(
   () => Boolean(data.value?.wishlist?.some((item) => item.outOfBudget)),
 );
+
+function measureExpandable() {
+  const next = new Set(expandable.value);
+  let changed = false;
+  document.querySelectorAll('.gift__text--clamped[data-clamp]').forEach((el) => {
+    const id = Number(el.dataset.clamp);
+    if (!next.has(id) && el.scrollHeight > el.clientHeight + 1) {
+      next.add(id);
+      changed = true;
+    }
+  });
+  if (changed) expandable.value = next;
+}
+
+function toggleExpanded(id) {
+  const next = new Set(expanded.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expanded.value = next;
+}
+
+function scheduleMeasure() {
+  nextTick(() => {
+    requestAnimationFrame(measureExpandable);
+    document.fonts?.ready.then(measureExpandable).catch(() => {});
+  });
+}
 
 function formatPrice(item) {
   if (item.priceMin == null && item.priceMax == null) return '';
@@ -42,6 +72,7 @@ async function load() {
     data.value.wishlist?.forEach((item) => {
       if (item.hasPhoto) loadPhoto(item);
     });
+    scheduleMeasure();
     setTimeout(() => {
       revealed.value = true;
       haptic('soft');
@@ -83,7 +114,14 @@ async function toggleClaim(item) {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  load();
+  window.addEventListener('resize', measureExpandable);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('resize', measureExpandable);
+});
 </script>
 
 <template>
@@ -134,12 +172,31 @@ onMounted(load);
               <AppIcon v-else name="image" :size="22" :stroke-width="1.6" />
             </div>
             <div class="gift__body">
-              <div class="gift__head">
-                <p class="gift__title">{{ item.title }}</p>
+              <div v-if="itemTitle(item) || item.outOfBudget" class="gift__head">
+                <p v-if="itemTitle(item)" class="gift__title">{{ itemTitle(item) }}</p>
                 <span v-if="item.outOfBudget" class="pill pill--warn">Вне бюджета</span>
               </div>
-              <p v-if="formatPrice(item)" class="small muted">{{ formatPrice(item) }}</p>
-              <p v-if="item.comment && item.comment !== item.title" class="small muted">{{ item.comment }}</p>
+              <template v-if="itemText(item)">
+                <p
+                  class="gift__text"
+                  :class="{
+                    'gift__text--lead': isTextOnlyItem(item),
+                    'gift__text--clamped': !expanded.has(item.id),
+                  }"
+                  :data-clamp="item.id"
+                >
+                  {{ itemText(item) }}
+                </p>
+                <button
+                  v-if="expandable.has(item.id) || expanded.has(item.id)"
+                  class="gift__more"
+                  type="button"
+                  :aria-expanded="expanded.has(item.id)"
+                  @click="toggleExpanded(item.id)"
+                >
+                  {{ expanded.has(item.id) ? 'Свернуть' : 'Показать полностью' }}
+                </button>
+              </template>
               <a
                 v-if="item.url"
                 :href="item.url"
@@ -150,26 +207,29 @@ onMounted(load);
               >
                 Открыть ссылку
               </a>
+              <div class="gift__actions">
+                <span v-if="formatPrice(item)" class="small muted gift__price">{{ formatPrice(item) }}</span>
+                <button
+                  class="claim"
+                  :class="{ 'claim--on': item.claimed }"
+                  type="button"
+                  :aria-pressed="item.claimed"
+                  :aria-label="
+                    item.claimed ? 'Снять отметку «куплено»' : 'Отметить как купленное'
+                  "
+                  :disabled="busyItem === item.id"
+                  :title="item.claimed ? 'Снять отметку' : 'Отметить как купленное'"
+                  @click="toggleClaim(item)"
+                >
+                  <AppIcon
+                    :name="item.claimed ? 'check' : 'bag'"
+                    :size="15"
+                    :stroke-width="2.2"
+                  />
+                  <span>{{ item.claimed ? 'Куплено' : 'Купил(а)' }}</span>
+                </button>
+              </div>
             </div>
-            <button
-              class="claim"
-              :class="{ 'claim--on': item.claimed }"
-              type="button"
-              :aria-pressed="item.claimed"
-              :aria-label="
-                item.claimed ? 'Снять отметку «куплено»' : 'Отметить как купленное'
-              "
-              :disabled="busyItem === item.id"
-              :title="item.claimed ? 'Снять отметку' : 'Отметить как купленное'"
-              @click="toggleClaim(item)"
-            >
-              <AppIcon
-                :name="item.claimed ? 'check' : 'bag'"
-                :size="15"
-                :stroke-width="2.2"
-              />
-              <span>{{ item.claimed ? 'Куплено' : 'Купил(а)' }}</span>
-            </button>
           </div>
         </div>
         <p v-else class="small muted">Получатель пока не добавил желания. Можно написать в чат и спросить.</p>
@@ -295,6 +355,47 @@ onMounted(load);
   margin: 0;
   font-weight: 700;
   font-size: 15px;
+  overflow-wrap: anywhere;
+}
+.gift__text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.gift__text--lead {
+  font-size: 15px;
+  color: var(--ink);
+}
+.gift__text--clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+}
+.gift__more {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pine-700);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.gift__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+.gift__price {
+  margin-right: auto;
 }
 .claim {
   display: inline-flex;
