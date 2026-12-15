@@ -111,6 +111,7 @@ const state = {
 };
 
 let nextWishlistId = 5;
+const chatPhotos = new Map();
 
 function fail(code, message) {
   const error = new Error(message);
@@ -400,15 +401,23 @@ export async function mockCall(name, input = {}) {
     };
   }
   if (name === 'sendChatMessage') {
+    const hasPhoto = Boolean(input.dataBase64);
     const message = {
       id: state.messages.length + 1,
       mine: true,
-      text: input.text,
+      text: input.text ?? '',
+      hasPhoto,
       createdAt: new Date().toISOString(),
       readAt: null,
     };
+    if (hasPhoto) chatPhotos.set(message.id, `data:image/jpeg;base64,${input.dataBase64}`);
     state.messages.push(message);
     return { message: { ...message } };
+  }
+  if (name === 'getChatPhoto') {
+    const dataUrl = chatPhotos.get(Number(input.messageId));
+    if (!dataUrl) fail('NO_PHOTO', 'У этого сообщения нет фото.');
+    return { dataUrl };
   }
   if (name === 'reportMessage') return { ok: true };
   if (name === 'markThreadRead') return { ok: true };

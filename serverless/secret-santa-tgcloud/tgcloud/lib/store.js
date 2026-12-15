@@ -782,6 +782,7 @@ export async function addChatMessage({
   senderUserId,
   clientMsgId,
   text,
+  photoFileId = null,
 }) {
   const existing = await db
     .select()
@@ -803,6 +804,7 @@ export async function addChatMessage({
       senderUserId: num(senderUserId),
       clientMsgId: String(clientMsgId),
       text,
+      photoFileId: photoFileId || null,
       createdAt: new Date(),
     })
     .run();

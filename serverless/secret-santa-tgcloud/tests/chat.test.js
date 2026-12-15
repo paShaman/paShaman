@@ -13,6 +13,7 @@ test('normalizes chat text', () => {
   assert.deepEqual(normalizeChatText('  привет  '), { ok: true, text: 'привет' });
   assert.equal(normalizeChatText('   ').code, 'EMPTY');
   assert.equal(normalizeChatText('x'.repeat(1001)).code, 'LONG');
+  assert.deepEqual(normalizeChatText('   ', { allowEmpty: true }), { ok: true, text: '' });
 });
 
 test('enforces chat rate limits', () => {

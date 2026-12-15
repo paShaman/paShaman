@@ -66,7 +66,7 @@ export function privacyText() {
 • имя и username Telegram — чтобы участники узнавали друг друга в кампании;
 • вишлист и фото желаний — их видит только ваш Санта;
 • адрес и телефон — только ваш Санта, если выбран способ доставки;
-• сообщения чата — для модерации жалоб;
+• сообщения и фото чата — для модерации жалоб;
 • отметки «куплено» — только ваш Санта.
 
 Что не храним:
@@ -244,7 +244,8 @@ export function memberRemovedText(campaign, member) {
 }
 
 export function reportText(message, assignment, senderName, receiverName) {
-  return `⚠️ <b>Жалоба на сообщение</b>\n\n${esc(message.text)}\n\nАвтор: ${esc(
+  const body = message.text || (message.photoFileId ? '[Фото]' : '');
+  return `⚠️ <b>Жалоба на сообщение</b>\n\n${esc(body)}\n\nАвтор: ${esc(
     senderName,
   )}\nПара: ${esc(senderName)} → ${esc(receiverName)}\nПричина: ${esc(
     message.reportReason || 'не указана',

@@ -196,6 +196,7 @@ export const chatMessages = table(
     senderUserId: integer('sender_user_id').notNull(),
     clientMsgId: text('client_msg_id').notNull(),
     text: text('text').notNull(),
+    photoFileId: text('photo_file_id'),
     createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
     readAt: integer('read_at', { mode: 'timestamp' }),
     reportedAt: integer('reported_at', { mode: 'timestamp' }),

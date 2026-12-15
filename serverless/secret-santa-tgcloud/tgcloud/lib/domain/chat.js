@@ -3,9 +3,9 @@ import { MAX_CHAT_TEXT } from '../config.js';
 export const CHAT_LIMIT_MINUTE = 10;
 export const CHAT_LIMIT_HOUR = 60;
 
-export function normalizeChatText(value) {
+export function normalizeChatText(value, { allowEmpty = false } = {}) {
   const text = String(value ?? '').replace(/\r\n/g, '\n').trim();
-  if (!text) return { ok: false, code: 'EMPTY' };
+  if (!text) return allowEmpty ? { ok: true, text: '' } : { ok: false, code: 'EMPTY' };
   if (text.length > MAX_CHAT_TEXT) return { ok: false, code: 'LONG' };
   return { ok: true, text };
 }

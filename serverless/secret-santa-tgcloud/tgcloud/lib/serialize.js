@@ -120,6 +120,7 @@ export function serializeThreadMessage(message, viewerId) {
     system,
     mine: !system && Number(message.senderUserId) === Number(viewerId),
     text: message.text,
+    hasPhoto: Boolean(message.photoFileId),
     createdAt: iso(message.createdAt),
     readAt: iso(message.readAt),
     reported: Boolean(message.reportedAt),
