@@ -12,8 +12,13 @@ require_once __DIR__ . '/clients/telegram_client.php';
  *
  * Режимы:
  *   php public_html/scripts/glopro_tracker_bot.php          # cron: проверка всех пользователей, изменения — в Telegram
- *   php public_html/scripts/glopro_tracker_bot.php --listen # long-polling: регистрация/управление командами
+ *   php public_html/scripts/glopro_tracker_bot.php --listen # long-polling: команды и inline-запросы
  *   php public_html/scripts/glopro_tracker_bot.php --users  # список зарегистрированных пользователей
+ *
+ * Inline-режим: в любом чате набрать "@bot 12345" (номер задачи — 5 цифр) — бот
+ * найдёт задачу по ключу этого пользователя и вернёт карточку задачи, если
+ * она ему доступна. Доступ и ключ — как в обычном режиме (allowlist + /setkey).
+ * Для работы inline-режима в BotFather должно быть включено /setinline.
  *
  * Доступ выдаётся администратором: бот отвечает только пользователям из
  * allowlist (glopro_allowed.json) и администратору. Остальным присылается
@@ -232,9 +237,11 @@ final class GloProTrackerBot
                         $this->saveOffset($offsetFile, $lastUpdateId);
                     }
 
-                    // Нас интересуют только сообщения (allowed_updates = ["message"]).
+                    // Сообщения — команды, inline_query — запросы "@bot <номер задачи>".
                     if (isset($update['message'])) {
                         $this->handleMessage($update['message']);
+                    } elseif (isset($update['inline_query'])) {
+                        $this->handleInlineQuery($update['inline_query']);
                     }
                 }
             } catch (\Throwable $e) {
@@ -256,7 +263,7 @@ final class GloProTrackerBot
         $params = [
             'offset' => $offset,
             'timeout' => 50,
-            'allowed_updates' => json_encode(['message']),
+            'allowed_updates' => json_encode(['message', 'inline_query']),
         ];
 
         try {
@@ -382,6 +389,381 @@ final class GloProTrackerBot
         $this->log(($ok ? '✅' : '❌') . " {$command} от from_id=" . var_export($fromId, true) . ", chat={$chatId}{$extra}" . ($ok ? '' : ' (ошибка отправки)'));
     }
 
+    // ---------------------------------------------------------------------
+    // Inline-режим ("@bot 12345")
+    // ---------------------------------------------------------------------
+
+    /**
+     * Обрабатывает inline-запрос: пользователь в любом чате пишет
+     * "@bot 38173", бот достаёт задачу по ключу этого пользователя
+     * (glopro_users.json) и возвращает карточку задачи с комментариями.
+     *
+     * @param array<string, mixed> $inlineQuery
+     */
+    private function handleInlineQuery(array $inlineQuery): void
+    {
+        $queryId = (string)($inlineQuery['id'] ?? '');
+        if ($queryId === '') {
+            return;
+        }
+
+        $from = is_array($inlineQuery['from'] ?? null) ? $inlineQuery['from'] : [];
+        $userId = (string)($from['id'] ?? '');
+        $query = trim((string)($inlineQuery['query'] ?? ''));
+        $query = trim((string)preg_replace('/\s+/u', ' ', $query));
+
+        // Доступ — только по allowlist (администратор — всегда).
+        if (!$this->isAllowed($userId)) {
+            $this->answerInlineText(
+                $queryId,
+                '🔒 Доступа нет',
+                'Передайте ID администратору',
+                "🔒 <b>Доступа нет</b>\n\nВаш Telegram ID: <code>" . $this->esc($userId) . '</code>'
+            );
+            $this->log("🔒 inline: доступ запрещён from_id={$userId}");
+            return;
+        }
+
+        // Ключ пользователя хранится под его chat_id; в личном чате это его ID.
+        $users = $this->loadUsers();
+        $atomUrl = trim((string)($users[$userId]['atom_url'] ?? ''));
+        if ($atomUrl === '') {
+            $this->answerInlineText(
+                $queryId,
+                'Ключ не зарегистрирован',
+                'Отправьте боту /setkey <ссылка issues.atom>',
+                "Сначала зарегистрируйте ключ: отправьте боту в личном чате\n<code>/setkey &lt;ссылка issues.atom&gt;</code>."
+            );
+            $this->log("⚠️ inline: у from_id={$userId} нет ключа");
+            return;
+        }
+
+        if ($query === '') {
+            $this->answerInlineText(
+                $queryId,
+                'Введите номер задачи',
+                'Только цифры, без лишних символов',
+                "🔎 <b>Введите номер задачи</b>\n\nТолько номер (5 цифр), без лишних символов."
+            );
+            return;
+        }
+
+        // Задачу запрашиваем только после полного ввода — ровно 5 цифр,
+        // чтобы не дёргать Redmine на каждый промежуточный символ.
+        if (!preg_match('/^(\d{5})$/u', $query, $m)) {
+            $this->answerInlineText(
+                $queryId,
+                'Нужно 5 цифр',
+                'Только номер, без лишних символов',
+                "⚠️ Нужен только номер задачи (5 цифр), без лишних символов."
+            );
+            return;
+        }
+
+        $issueId = (int)$m[1];
+        $host = parse_url($atomUrl, PHP_URL_HOST) ?: 'Redmine';
+
+        try {
+            $issue = $this->fetchIssue($issueId, $atomUrl);
+        } catch (RuntimeException $e) {
+            $raw = $e->getMessage();
+            $text = 'Ошибка: ' . $this->esc($raw);
+            if (str_contains($raw, 'HTTP 404')) {
+                $text = "Задача #{$issueId} не найдена или нет доступа.";
+            } elseif (str_contains($raw, 'HTTP 403')) {
+                $text = "Нет доступа к задаче #{$issueId}.";
+            }
+            $this->answerInlineText($queryId, "Задача #{$issueId} недоступна", strip_tags($text), '❌ ' . $text);
+            $this->log("❌ inline: задача #{$issueId} от from_id={$userId}: {$raw}");
+            return;
+        }
+
+        $html = $this->buildIssueMessage($issue, $host);
+
+        $subject = trim((string)($issue['subject'] ?? ''));
+        $title = '#' . $issueId . ($subject !== '' ? ' — ' . $subject : '');
+        if (mb_strlen($title) > 100) {
+            $title = mb_substr($title, 0, 99) . '…';
+        }
+
+        $descParts = array_filter([
+            trim((string)($issue['status'] ?? '')),
+            trim((string)($issue['project'] ?? '')),
+            trim((string)($issue['tracker'] ?? '')),
+        ], static fn(string $v): bool => $v !== '');
+        $description = implode(' · ', $descParts);
+        if (mb_strlen($description) > 120) {
+            $description = mb_substr($description, 0, 119) . '…';
+        }
+
+        $result = [
+            'type' => 'article',
+            'id' => 'issue-' . $issueId,
+            'title' => $title,
+            'description' => $description,
+            'input_message_content' => [
+                'message_text' => $html,
+                'parse_mode' => 'HTML',
+                'link_preview_options' => ['is_disabled' => true],
+            ],
+        ];
+
+        $issueUrl = trim((string)($issue['url'] ?? ''));
+        if ($issueUrl !== '') {
+            $result['reply_markup'] = [
+                'inline_keyboard' => [[['text' => 'Открыть в Redmine', 'url' => $issueUrl]]],
+            ];
+        }
+
+        try {
+            $ok = $this->telegram()->answerInlineQuery($queryId, [$result], [
+                'cache_time' => 0,
+                'is_personal' => true,
+            ])->ok();
+        } catch (TelegramException $e) {
+            $this->log('⚠️ answerInlineQuery: ' . $e->getMessage());
+            $ok = false;
+        }
+
+        $this->log(($ok ? '✅' : '❌') . " inline: задача #{$issueId} от from_id={$userId}");
+    }
+
+    /**
+     * Отвечает на inline-запрос одним текстовым результатом (подсказка/ошибка).
+     */
+    private function answerInlineText(string $queryId, string $title, string $description, string $html): void
+    {
+        $result = [
+            'type' => 'article',
+            'id' => 'hint-' . substr(md5($title . "\n" . $html), 0, 12),
+            'title' => $title,
+            'description' => $description,
+            'input_message_content' => [
+                'message_text' => $this->truncateHtml($html, self::TEXT_MAX - 16),
+                'parse_mode' => 'HTML',
+                'link_preview_options' => ['is_disabled' => true],
+            ],
+        ];
+
+        try {
+            $this->telegram()->answerInlineQuery($queryId, [$result], [
+                'cache_time' => 0,
+                'is_personal' => true,
+            ]);
+        } catch (TelegramException $e) {
+            $this->log('⚠️ answerInlineQuery: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Скачивает Atom-фид одной задачи по ключу пользователя и собирает данные:
+     * последнее состояние задачи + журнал записей (от новых к старым).
+     *
+     * @return array<string, mixed>
+     */
+    private function fetchIssue(int $issueId, string $atomUrl): array
+    {
+        $entries = $this->fetchIssues($this->issueAtomUrl($issueId, $atomUrl));
+        if ($entries === []) {
+            throw new RuntimeException("Задача #{$issueId} не найдена или нет доступа");
+        }
+
+        // Записи детального фида сортируем от старых к новым.
+        usort(
+            $entries,
+            static fn(array $a, array $b): int => ($a['updated']['unix'] ?? 0) <=> ($b['updated']['unix'] ?? 0)
+        );
+        $first = $entries[0];
+        $latest = $entries[count($entries) - 1];
+
+        // В детальном фиде автор записи — тот, кто сделал это изменение.
+        foreach ($entries as $i => $entry) {
+            $entries[$i]['updated_by'] = (string)($entry['author'] ?? '');
+        }
+        $latest['updated_by'] = (string)($latest['author'] ?? '');
+        $latest['created'] = $first['updated'] ?? $latest['updated'];
+        $latest['created_by'] = (string)($first['author'] ?? '');
+        $latest['journal'] = array_reverse($entries);
+
+        return $latest;
+    }
+
+    /**
+     * Строит URL Atom-фида задачи из ссылки пользователя (issues.atom?...&key=...).
+     */
+    private function issueAtomUrl(int $issueId, string $atomUrl): string
+    {
+        $parts = parse_url($atomUrl);
+        if (!isset($parts['scheme'], $parts['host'])) {
+            throw new RuntimeException('Некорректная ссылка фида');
+        }
+
+        parse_str((string)($parts['query'] ?? ''), $query);
+        $key = trim((string)($query['key'] ?? ''));
+        if ($key === '') {
+            throw new RuntimeException('В ссылке фида нет параметра key');
+        }
+
+        // Как в Redmine: https://<host>/issues/<id>.atom?key=... (без префикса проекта).
+        $url = $parts['scheme'] . '://' . $parts['host'];
+        if (isset($parts['port'])) {
+            $url .= ':' . $parts['port'];
+        }
+
+        return $url . '/issues/' . $issueId . '.atom?' . http_build_query(['key' => $key]);
+    }
+
+    /**
+     * Собирает HTML-карточку задачи для inline-ответа (лимит sendMessage 4096).
+     *
+     * @param array<string, mixed> $issue
+     */
+    private function buildIssueMessage(array $issue, string $host): string
+    {
+        $id = (int)($issue['id'] ?? 0);
+        $lines = [
+            '<b>🐞 Redmine:</b> ' . $this->esc($host),
+            '<b>#' . $id . '</b> — ' . $this->esc((string)($issue['subject'] ?? '')),
+        ];
+
+        $meta = [];
+        if ((string)($issue['status'] ?? '') !== '') {
+            $meta[] = '<b>Статус:</b> <i>' . $this->esc((string)$issue['status']) . '</i>';
+        }
+        if ((string)($issue['project'] ?? '') !== '') {
+            $meta[] = '<b>Проект:</b> ' . $this->esc((string)$issue['project']);
+        }
+        if ((string)($issue['tracker'] ?? '') !== '') {
+            $meta[] = '<b>Трекер:</b> ' . $this->esc((string)$issue['tracker']);
+        }
+        $updatedText = (string)($issue['updated']['text'] ?? '');
+        $updatedBy = trim((string)($issue['updated_by'] ?? ''));
+        if ($updatedText !== '') {
+            $meta[] = '<b>Обновлено:</b> ' . $this->esc($updatedText)
+                . ($updatedBy !== '' ? ' — ' . $this->esc($updatedBy) : '');
+        }
+        if ($meta !== []) {
+            $lines[] = '';
+            foreach ($meta as $line) {
+                $lines[] = $line;
+            }
+        }
+
+        // Ссылка на задачу — кнопкой под сообщением (см. handleInlineQuery).
+
+        // Последние записи журнала с текстом; смена статуса без комментария пропускается.
+        $shown = 0;
+        $journalLines = [];
+        foreach ((array)($issue['journal'] ?? []) as $entry) {
+            $content = $this->cleanFeedContent((string)($entry['description'] ?? ''));
+            if ($content === '') {
+                continue;
+            }
+            // Оставляем только текстовые комментарии: служебные строки
+            // (Параметр..., связана с..., Файл...) и пустые строки убираем.
+            $content = $this->filterCommentText($content);
+            if ($content === '') {
+                continue;
+            }
+            if (mb_strlen($content) > 800) {
+                $content = mb_substr($content, 0, 799) . '…';
+            }
+
+            $when = (string)($entry['updated']['text'] ?? '');
+            $who = trim((string)($entry['author'] ?? ''));
+            $header = '👤 ' . $this->esc($who !== '' ? $who : '—') . ($when !== '' ? ' · ' . $this->esc($when) : '');
+            $journalLines[] = $header;
+            $journalLines[] = $this->esc($content);
+            $journalLines[] = '';
+
+            if (++$shown >= 5) {
+                break;
+            }
+        }
+
+        if ($journalLines !== []) {
+            $lines[] = '';
+            $lines[] = '<b>📝 Комментарии</b>';
+            array_pop($journalLines);
+            $lines = array_merge($lines, $journalLines);
+        }
+
+        return $this->truncateHtml(implode("\n", $lines), self::TEXT_MAX - 32);
+    }
+
+    /**
+     * Чистит текст комментария: убирает служебные строки
+     * («Параметр ...», строки со «связана с», «Файл ...») и пустые строки.
+     */
+    private function filterCommentText(string $text): string
+    {
+        $kept = [];
+        foreach (explode("\n", $text) as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            if (preg_match('/^Параметр\b/iu', $line)) {
+                continue;
+            }
+            if (preg_match('/связана\s+с/iu', $line)) {
+                continue;
+            }
+            if (preg_match('/^Файл\b/iu', $line)) {
+                continue;
+            }
+            $kept[] = $line;
+        }
+
+        return trim(implode("\n", $kept));
+    }
+
+    /** Превращает HTML/текст из <content> Atom-фида в читаемый текст. */
+    private function cleanFeedContent(string $content): string
+    {
+        // Сначала убираем HTML-разметку фида, потом декодируем сущности,
+        // чтобы литеральные <...> в тексте пользователя не пропали.
+        $text = (string)preg_replace('#<br\s*/?>#i', "\n", $content);
+        $text = (string)preg_replace('#</(?:p|div|li|tr|h[1-6])>#i', "\n", $text);
+        $text = strip_tags($text);
+        $text = html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = str_replace(["\r\n", "\r"], "\n", $text);
+        $text = (string)preg_replace("/[ \t]+\n/", "\n", $text);
+        $text = (string)preg_replace("/\n{3,}/", "\n\n", $text);
+
+        return trim($text);
+    }
+
+    /**
+     * Обрезает готовый HTML до лимита, стараясь резать по строкам и не рвать теги.
+     */
+    private function truncateHtml(string $html, int $max): string
+    {
+        if (mb_strlen($html) <= $max) {
+            return $html;
+        }
+
+        $budget = max(1, $max - 2);
+        $out = '';
+        foreach (explode("\n", $html) as $line) {
+            $candidate = $out === '' ? $line : $out . "\n" . $line;
+            if (mb_strlen($candidate) > $budget) {
+                break;
+            }
+            $out = $candidate;
+        }
+
+        if ($out === '') {
+            $out = mb_substr($html, 0, $budget);
+            // Не оставляем незакрытый тег в конце строки.
+            if (preg_match('/<[^>]*$/', $out, $m)) {
+                $out = substr($out, 0, -strlen($m[0]));
+            }
+        }
+
+        return $out . "\n…";
+    }
+
     private function cmdHelp(string $userId): string
     {
         // Неавторизованному объясняем, как получить доступ.
@@ -397,7 +779,8 @@ final class GloProTrackerBot
             . "2. Пришли её командой:\n<code>/setkey &lt;ссылка&gt;</code>\n\n"
             . "Дальше я сам буду проверять задачи и сообщать о новых, смене статуса и обновлениях.\n"
             . "Изменения, которые вносишь ты сам, пропускаются. В ссылку добавляется фильтр: <mark>Последний изменивший -> не соответствует -> мне</mark>.\n\n"
-            . "Команды: <code>/status</code> — статус, <code>/issues</code> — текущие задачи, <code>/stop</code> — отключить, <code>/chatid</code> — ID чата.";
+            . "Команды: <code>/status</code> — статус, <code>/issues</code> — текущие задачи, <code>/stop</code> — отключить, <code>/chatid</code> — ID чата.\n\n"
+            . "Inline-режим: в любом чате набери <code>@bot 38173</code> — пришлю задачу #38173 с комментариями по твоему ключу.";
 
         // Администратору дополнительно показываем команды управления доступом.
         if ($this->isAdmin($userId)) {
