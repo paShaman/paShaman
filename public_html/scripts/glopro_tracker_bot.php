@@ -564,8 +564,25 @@ final class GloProTrackerBot
     private function fetchIssue(int $issueId, string $atomUrl): array
     {
         $entries = $this->fetchIssues($this->issueAtomUrl($issueId, $atomUrl));
+
         if ($entries === []) {
-            throw new RuntimeException("Задача #{$issueId} не найдена или нет доступа");
+            // Redmine отдаёт пустой Atom-фид для существующей задачи без журнала
+            // (ни одного комментария/изменения). Тогда берём задачу из общего
+            // списка пользователя — без комментариев.
+            $fallback = null;
+            foreach ($this->fetchIssues($atomUrl, false) as $candidate) {
+                if ((int)($candidate['id'] ?? 0) === $issueId) {
+                    $fallback = $candidate;
+                    break;
+                }
+            }
+            if ($fallback === null) {
+                throw new RuntimeException("Задача #{$issueId} не найдена или нет доступа");
+            }
+            $fallback['updated_by'] = (string)($fallback['author'] ?? '');
+            $fallback['journal'] = [];
+
+            return $fallback;
         }
 
         // Записи детального фида сортируем от старых к новым.
@@ -1070,7 +1087,7 @@ final class GloProTrackerBot
      *
      * @return array<int, array<string, mixed>>
      */
-    private function fetchIssues(string $url): array
+    private function fetchIssues(string $url, bool $enrich = true): array
     {
         $xml = $this->fetchUrl($url);
 
@@ -1099,7 +1116,7 @@ final class GloProTrackerBot
 
         // Для каждой задачи уточняем реальную дату последнего обновления и автора
         // по её собственному Atom-фиду (в фиде списка эти данные неточные).
-        return $this->enrichIssues($issues, $url);
+        return $enrich ? $this->enrichIssues($issues, $url) : $issues;
     }
 
     /**
@@ -1321,24 +1338,25 @@ final class GloProTrackerBot
      */
     private function parseTitle(string $title): array
     {
-        // Основной формат Redmine: "Проект - Трекер #123 (Статус): Тема".
-        if (preg_match('/^(?P<project>.+?)\s+-\s+(?P<tracker>.+?)\s+#(?P<id>\d+)\s+\((?P<status>[^)]+)\):\s*(?P<subject>.*)$/su', $title, $m)) {
+        // Основной формат Redmine: "Проект - Трекер #123 (Статус): Тема"
+        // или без статуса: "Проект - Трекер #123: Тема".
+        if (preg_match('/^(?P<project>.+?)\s+-\s+(?P<tracker>.+?)\s+#(?P<id>\d+)(?:\s+\((?P<status>[^)]+)\))?:\s*(?P<subject>.*)$/su', $title, $m)) {
             return [
                 'id'      => (int)$m['id'],
                 'project' => trim($m['project']),
                 'tracker' => trim($m['tracker']),
-                'status'  => trim($m['status']),
+                'status'  => trim((string)($m['status'] ?? '')),
                 'subject' => trim($m['subject']),
             ];
         }
 
         // Без префикса проекта: "Tracker #123 (Status): Subject" — трекер встаёт на место проекта.
-        if (preg_match('/^(?P<tracker>.+?)\s+#(?P<id>\d+)\s+\((?P<status>[^)]+)\):\s*(?P<subject>.*)$/su', $title, $m)) {
+        if (preg_match('/^(?P<tracker>.+?)\s+#(?P<id>\d+)(?:\s+\((?P<status>[^)]+)\))?:\s*(?P<subject>.*)$/su', $title, $m)) {
             return [
                 'id'      => (int)$m['id'],
                 'project' => '',
                 'tracker' => trim($m['tracker']),
-                'status'  => trim($m['status']),
+                'status'  => trim((string)($m['status'] ?? '')),
                 'subject' => trim($m['subject']),
             ];
         }
