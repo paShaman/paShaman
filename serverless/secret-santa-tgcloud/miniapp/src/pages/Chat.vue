@@ -6,6 +6,8 @@ import { state, toast } from '../composables/useSession.js';
 import AppIcon from '../components/ui/AppIcon.vue';
 import { useUnread } from '../composables/useUnread.js';
 import { compressImage } from '../utils/image.js';
+import { linkify } from '../utils/linkify.js';
+import { openLink } from '../telegram/webapp.js';
 
 const route = useRoute();
 const campaignId = Number(route.params.id);
@@ -298,7 +300,19 @@ onUnmounted(() => {
               />
               <AppIcon v-else name="image" :size="24" :stroke-width="1.6" />
             </button>
-            <p v-if="message.text" class="bubble__text">{{ message.text }}</p>
+            <p v-if="message.text" class="bubble__text">
+              <template v-for="(part, index) in linkify(message.text)" :key="index">
+                <a
+                  v-if="part.type === 'link'"
+                  class="bubble__link"
+                  :href="part.href"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  @click.prevent="openLink(part.href)"
+                >{{ part.text }}</a>
+                <template v-else>{{ part.text }}</template>
+              </template>
+            </p>
             <div class="bubble__meta">
               <span>{{ time(message.createdAt) }}</span>
               <button
@@ -490,6 +504,15 @@ onUnmounted(() => {
   word-break: break-word;
   font-size: 15px;
   line-height: 1.45;
+}
+.bubble__link {
+  color: var(--berry-600);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+.bubble--mine .bubble__link {
+  color: var(--moon);
 }
 .bubble__photo {
   display: grid;
