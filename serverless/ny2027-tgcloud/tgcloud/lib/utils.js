@@ -142,34 +142,37 @@ function ticketButton() {
   return btn('🎫 Получить билет', 'reg:ticket');
 }
 
-export function registerKeyboard(ticketEnabled = false) {
-  const rows = [[btn('📝 Заполнить анкету', 'reg:start')]];
+export function registerKeyboard(ticketEnabled = false, regEnabled = true) {
+  const rows = [];
+  if (regEnabled) rows.push([btn('📝 Заполнить анкету', 'reg:start')]);
   if (ticketEnabled) rows.push([ticketButton()]);
-  return inline(rows);
+  return rows.length ? inline(rows) : null;
 }
 
-export function welcomeKeyboard(registered, ticketEnabled = false) {
+export function welcomeKeyboard(registered, ticketEnabled = false, regEnabled = true) {
   const gameRow = [webBtn('🎮 Сыграть в игру', GAME_URL)];
   if (registered) {
     const rows = [
-      [btn('✏️ Изменить данные', 'reg:edit'), btn('📋 Моя анкета', 'reg:my')],
+      regEnabled
+        ? [btn('✏️ Изменить данные', 'reg:edit'), btn('📋 Моя анкета', 'reg:my')]
+        : [btn('📋 Моя анкета', 'reg:my')],
       [btn('🗑 Удалить анкету', 'reg:delete')],
     ];
     if (ticketEnabled) rows.push([ticketButton()]);
     rows.push(gameRow);
     return inline(rows);
   }
-  const rows = [[btn('📝 Заполнить анкету', 'reg:start')]];
+  const rows = [];
+  if (regEnabled) rows.push([btn('📝 Заполнить анкету', 'reg:start')]);
   if (ticketEnabled) rows.push([ticketButton()]);
   rows.push(gameRow);
   return inline(rows);
 }
 
-export function editKeyboard(ticketEnabled = false) {
-  const rows = [
-    [btn('✏️ Изменить данные', 'reg:edit')],
-    [btn('🗑 Удалить анкету', 'reg:delete')],
-  ];
+export function editKeyboard(ticketEnabled = false, regEnabled = true) {
+  const rows = [];
+  if (regEnabled) rows.push([btn('✏️ Изменить данные', 'reg:edit')]);
+  rows.push([btn('🗑 Удалить анкету', 'reg:delete')]);
   if (ticketEnabled) rows.push([ticketButton()]);
   return inline(rows);
 }
@@ -183,6 +186,13 @@ export function adminTicketKeyboard(enabled) {
       ),
     ],
     [btn('🔄 Обновить', 'tk:menu')],
+  ]);
+}
+
+export function adminRegKeyboard(enabled) {
+  return inline([
+    [btn(enabled ? '⛔️ Остановить приём' : '✅ Возобновить приём', 'rg:toggle')],
+    [btn('🔄 Обновить', 'rg:menu')],
   ]);
 }
 

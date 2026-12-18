@@ -349,6 +349,7 @@ export async function markUsersDelivery(delivery) {
 // ---------------------------------------------------------------------------
 
 const TICKETS_ENABLED_KEY = 'tickets_enabled';
+const REGISTRATIONS_ENABLED_KEY = 'registrations_enabled';
 
 export async function getSetting(key, fallback = '') {
   const row = await db.select().from(settings).where(eq(settings.key, String(key))).get();
@@ -372,6 +373,15 @@ export async function isTicketsEnabled() {
 
 export async function setTicketsEnabled(enabled) {
   await setSetting(TICKETS_ENABLED_KEY, enabled ? '1' : '0');
+}
+
+// Приём анкет: по умолчанию открыт, админ может остановить его.
+export async function isRegistrationsEnabled() {
+  return (await getSetting(REGISTRATIONS_ENABLED_KEY, '1')) === '1';
+}
+
+export async function setRegistrationsEnabled(enabled) {
+  await setSetting(REGISTRATIONS_ENABLED_KEY, enabled ? '1' : '0');
 }
 
 // ---------------------------------------------------------------------------
